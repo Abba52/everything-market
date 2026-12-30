@@ -568,14 +568,15 @@ export async function renderVendorDashboard(view, params) {
         <h3>No listings yet</h3><p>Add your first listing — it appears on your storefront and in its department right away.</p>
         <button class="btn btn-primary btn-sm" type="button" id="add-vlisting-empty">${icon('plus', 15)} Add your first listing</button></div>`}`;
 
-    const addBtn = document.getElementById('add-vlisting-btn') || document.getElementById('add-vlisting-empty');
-    addBtn?.addEventListener('click', () => {
+    const onAddClick = () => {
       if (cap !== null && usage.count >= cap) {
         toast(`${usage.plan_name} plan is full (${cap} listings). Upgrade to Pro in Store & Billing.`, 'error');
         return;
       }
       openProductModal(null);
-    });
+    };
+    document.getElementById('add-vlisting-btn')?.addEventListener('click', onAddClick);
+    document.getElementById('add-vlisting-empty')?.addEventListener('click', onAddClick);
     content.querySelectorAll('[data-edit-vlisting]').forEach((b) => {
       b.addEventListener('click', () => openProductModal(products.find((p) => String(p.id) === String(b.dataset.editVlisting))));
     });

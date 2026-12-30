@@ -1003,3 +1003,9 @@ table.data { width: 100%; border-collapse: collapse; font-size: 13.5px; min-widt
   .store-hero { padding: 18px; }
   .store-hero-main { flex-direction: column; }
 }
+
+/* Compact admin tables (vendors) */
+.data.compact th, .data.compact td { padding: 9px 10px; }
+.data.compact { font-size: 12.5px; }
+.data.compact .cell-flex { min-width: 150px; }
+.data.compact .data th { font-size: 10.5px; }

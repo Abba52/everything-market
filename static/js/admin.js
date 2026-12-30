@@ -623,8 +623,8 @@ export async function renderAdmin(view, params) {
         <span class="demo-pill" style="color:#b45309;background:#fff7ed;border-color:#fdba74"><span class="dot" style="background:#ea580c"></span> TEST MODE BILLING</span>
       </div>
       <div class="table-wrap fade-up">
-        <table class="data" style="min-width:1020px">
-          <thead><tr><th>Store</th><th>Owner</th><th>Plan</th><th>Status</th><th>Next billing</th><th>Listings</th><th>Sales (own items)</th><th>Paid (test)</th><th style="text-align:right">Actions</th></tr></thead>
+        <table class="data compact" style="min-width:920px">
+          <thead><tr><th>Store</th><th>Owner</th><th>Plan</th><th>Status</th><th>Listings</th><th>Sales (own items)</th><th>Paid (test)</th><th style="text-align:right">Actions</th></tr></thead>
           <tbody id="vendors-body">
             ${vendors.map((v) => `<tr data-vendor-row="${v.id}">
               <td><div class="cell-flex">
@@ -633,13 +633,12 @@ export async function renderAdmin(view, params) {
                   <div class="cell-sub">/store/${esc(v.slug)}</div></div>
                 </div></td>
               <td><div class="cell-name">${esc(v.owner_name)}</div><div class="cell-sub">${esc(v.owner_email)}</div></td>
-              <td><select class="select" data-vendor-plan="${v.id}" data-current="${esc(v.plan)}" aria-label="Plan for ${esc(v.store_name)}" style="padding:6px 10px;font-size:12.5px">
-                  <option value="starter" ${v.plan === 'starter' ? 'selected' : ''}>Starter — ₦5,000/$4</option>
-                  <option value="pro" ${v.plan === 'pro' ? 'selected' : ''}>Pro — ₦15,000/$12</option>
+              <td><select class="select" data-vendor-plan="${v.id}" data-current="${esc(v.plan)}" aria-label="Plan for ${esc(v.store_name)}" style="padding:6px 8px;font-size:12.5px">
+                  <option value="starter" ${v.plan === 'starter' ? 'selected' : ''}>Starter ₦5k/$4</option>
+                  <option value="pro" ${v.plan === 'pro' ? 'selected' : ''}>Pro ₦15k/$12</option>
                 </select>
                 <div class="cell-sub">₦${Number(v.monthly_fee_ngn).toLocaleString('en-NG')} · $${v.monthly_fee_usd}/mo</div></td>
-              <td>${adminVendorStatus(v.subscription_status)}${v.subscription_status === 'suspended' ? '<div class="cell-sub">Hidden from public</div>' : ''}</td>
-              <td class="muted" style="white-space:nowrap">${esc(v.next_billing_date || '—')}</td>
+              <td>${adminVendorStatus(v.subscription_status)}<div class="cell-sub">${v.subscription_status === 'suspended' ? 'Hidden from public' : 'Bills ' + esc(v.next_billing_date || '—')}</div></td>
               <td><strong>${v.active_product_count}</strong> active<div class="cell-sub">${v.product_count} total</div></td>
               <td><strong>${money(v.revenue_cents)}</strong><div class="cell-sub">${v.orders_count} order${v.orders_count === 1 ? '' : 's'}</div></td>
               <td><strong>₦${Number(v.paid_ngn).toLocaleString('en-NG')}</strong><div class="cell-sub">$${Number(v.paid_usd).toLocaleString('en-US')} · ${v.payments_count} payment${v.payments_count === 1 ? '' : 's'}</div></td>
