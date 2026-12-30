@@ -401,6 +401,7 @@ export async function renderItem(view, slug) {
         <a class="dept-pill" href="/department/${p.department.slug}" data-link><span class="ic">${icon(p.department.icon, 13)}</span>${esc(p.department.name)}</a>
         <h1>${esc(p.name)}</h1>
         ${p.tagline ? `<p class="item-tagline">${esc(p.tagline)}</p>` : ''}
+        ${p.vendor ? `<a class="sold-by" href="/store/${esc(p.vendor.slug)}" data-link>Sold by <strong>${esc(p.vendor.store_name)}</strong> ${icon('arrowRight', 13)}</a>` : ''}
         <div class="rating-inline">
           ${starsHtml(p.rating_avg, 16)}
           <strong>${p.rating_avg ? p.rating_avg.toFixed(1) : 'New'}</strong>
@@ -420,12 +421,15 @@ export async function renderItem(view, slug) {
         <button class="contact-link" type="button" data-contact-seller>${icon('chat', 15)} Contact seller</button>
 
         <div class="seller-card">
-          <span class="avatar">${initials(p.seller_name || 'EM')}</span>
+          <span class="avatar" ${p.vendor ? `style="background:${esc(p.vendor.accent || '#0b1220')}"` : ''}>${initials(p.vendor ? p.vendor.store_name : (p.seller_name || 'EM'))}</span>
           <div class="sc-info">
-            <strong>${esc(p.seller_name || 'Everything Market seller')} <span class="verified">${icon('check', 12)} Verified</span></strong>
-            <div class="sc-sub">${esc(p.seller_contact || 'Contact via the form')}</div>
+            <strong>${esc(p.vendor ? p.vendor.store_name : (p.seller_name || 'Everything Market seller'))} <span class="verified">${icon('check', 12)} Verified</span></strong>
+            <div class="sc-sub">${p.vendor ? `Sold by <a href="/store/${esc(p.vendor.slug)}" data-link style="color:var(--accent);font-weight:700">${esc(p.vendor.store_name)}</a> · ` : ''}${esc(p.seller_contact || 'Contact via the form')}</div>
           </div>
-          <button class="btn btn-ghost btn-sm" type="button" data-contact-seller>Contact</button>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            ${p.vendor ? `<a class="btn btn-primary btn-sm" href="/store/${esc(p.vendor.slug)}" data-link>Visit store</a>` : ''}
+            <button class="btn btn-ghost btn-sm" type="button" data-contact-seller>Contact</button>
+          </div>
         </div>
       </div>
     </div>
@@ -897,7 +901,8 @@ function authSideHtml() {
 
 export async function renderLogin(view, params) {
   const next = params.get('next') || '';
-  if (state.user) { navigate(next || (state.user.role === 'admin' ? '/admin' : '/'), { replace: true }); return; }
+  const homeFor = (role) => (role === 'admin' ? '/admin' : role === 'vendor' ? '/vendor' : '/');
+  if (state.user) { navigate(next || homeFor(state.user.role), { replace: true }); return; }
   view.innerHTML = `<div class="auth-wrap">
     ${authSideHtml()}
     <div class="auth-main"><div class="auth-card fade-up">
@@ -912,10 +917,13 @@ export async function renderLogin(view, params) {
       <div class="demo-box">
         <strong>Demo accounts</strong><br>
         Customer: <code>demo@everythingmarket.test</code> / <code>Demo1234!</code><br>
+        Vendor: <code>vendor@everythingmarket.test</code> / <code>Vendor1234!</code><br>
         Admin: <code>admin@everythingmarket.test</code> / <code>Admin1234!</code><br>
         <button class="btn btn-ghost btn-xs" style="margin-top:8px" id="fill-demo" type="button">Fill demo customer</button>
+        <button class="btn btn-ghost btn-xs" style="margin-top:8px" id="fill-demo-vendor" type="button">Fill demo vendor</button>
       </div>
-      <p class="auth-alt">New here? <a href="/register${next ? `?next=${encodeURIComponent(next)}` : ''}" data-link>Create an account</a></p>
+      <p class="auth-alt">New here? <a href="/register${next ? `?next=${encodeURIComponent(next)}` : ''}" data-link>Create an account</a> ·
+        Want to sell? <a href="/become-vendor" data-link>Become a vendor</a></p>
     </div></div>
   </div>`;
 
@@ -924,6 +932,10 @@ export async function renderLogin(view, params) {
   document.getElementById('fill-demo')?.addEventListener('click', () => {
     document.getElementById('login-email').value = 'demo@everythingmarket.test';
     document.getElementById('login-password').value = 'Demo1234!';
+  });
+  document.getElementById('fill-demo-vendor')?.addEventListener('click', () => {
+    document.getElementById('login-email').value = 'vendor@everythingmarket.test';
+    document.getElementById('login-password').value = 'Vendor1234!';
   });
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -937,7 +949,7 @@ export async function renderLogin(view, params) {
       syncChrome();
       await refreshCart();
       toast(`Welcome back, ${res.user.name.split(' ')[0]}!`, 'success');
-      navigate(next || (res.user.role === 'admin' ? '/admin' : '/'));
+      navigate(next || homeFor(res.user.role));
     } catch (err) {
       errBox.innerHTML = `<div class="form-error">${esc(err.message)}</div>`;
       btn.disabled = false;
@@ -962,6 +974,7 @@ export async function renderRegister(view, params) {
         <button class="btn btn-primary btn-block" type="submit">Create account</button>
       </form>
       <p class="auth-alt">Already have an account? <a href="/login${next ? `?next=${encodeURIComponent(next)}` : ''}" data-link>Sign in</a></p>
+      <p class="auth-alt" style="margin-top:6px">Want to sell? <a href="/become-vendor" data-link>Sell on Everything Market →</a></p>
       <div class="demo-box">Demo store — accounts are for demonstration only and passwords are stored hashed (scrypt via Werkzeug).</div>
     </div></div>
   </div>`;
@@ -1048,10 +1061,13 @@ export async function renderAccount(view) {
         <span class="avatar">${initials(u.name)}</span>
         <h2>${esc(u.name)}</h2>
         <div class="muted" style="font-size:13.5px">${esc(u.email)}</div>
-        <span class="role-tag ${u.role === 'admin' ? 'admin' : ''}">${esc(u.role)}</span>
+        <span class="role-tag ${u.role === 'admin' ? 'admin' : (u.role === 'vendor' ? 'vendor' : '')}">${esc(u.role === 'vendor' ? 'Vendor account' : u.role)}</span>
+        ${u.role === 'vendor' && u.vendor ? `<div class="muted" style="font-size:12.5px;margin-top:8px">Store: <a href="/store/${esc(u.vendor.slug)}" data-link style="color:var(--accent);font-weight:700">${esc(u.vendor.store_name)}</a></div>` : ''}
         <div class="muted" style="font-size:12.5px;margin-top:12px">Member since ${fmtDate(u.created_at)}</div>
         <div style="display:flex;flex-direction:column;gap:8px;margin-top:16px">
           ${u.role === 'admin' ? `<a class="btn btn-primary btn-sm" href="/admin" data-link>${icon('chart', 15)} Admin dashboard</a>` : ''}
+          ${u.role === 'vendor' ? `<a class="btn btn-primary btn-sm" href="/vendor" data-link>${icon('tag', 15)} Vendor dashboard</a>` : ''}
+          ${u.role === 'customer' ? `<a class="btn btn-ghost btn-sm" href="/become-vendor" data-link>${icon('spark', 15)} Sell on Everything Market</a>` : ''}
           <button class="btn btn-ghost btn-sm" id="logout-btn" type="button">${icon('logout', 15)} Sign out</button>
         </div>
       </div>

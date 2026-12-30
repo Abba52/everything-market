@@ -55,11 +55,30 @@ export const api = {
   track: (code, email) => request('GET', '/api/orders/track' + qs({ code, email })),
 
   register: (body) => request('POST', '/api/auth/register', body),
+  registerVendor: (body) => request('POST', '/api/auth/register-vendor', body),
   login: (body) => request('POST', '/api/auth/login', body),
   logout: () => request('POST', '/api/auth/logout', {}),
   me: () => request('GET', '/api/auth/me'),
   accountOrders: () => request('GET', '/api/account/orders'),
   accountInquiries: () => request('GET', '/api/account/inquiries'),
+
+  vendors: () => request('GET', '/api/vendors'),
+  vendorStorefront: (slug) => request('GET', `/api/vendors/${encodeURIComponent(slug)}`),
+
+  vendor: {
+    store: () => request('GET', '/api/vendor/store'),
+    updateStore: (body) => request('PUT', '/api/vendor/store', body),
+    products: () => request('GET', '/api/vendor/products'),
+    createProduct: (body) => request('POST', '/api/vendor/products', body),
+    updateProduct: (id, body) => request('PUT', `/api/vendor/products/${id}`, body),
+    deleteProduct: (id) => request('DELETE', `/api/vendor/products/${id}`),
+    assets: () => request('GET', '/api/vendor/assets'),
+    orders: () => request('GET', '/api/vendor/orders'),
+    inquiries: () => request('GET', '/api/vendor/inquiries'),
+    replyInquiry: (id, body) => request('POST', `/api/vendor/inquiries/${id}/replies`, { body }),
+    subscription: () => request('GET', '/api/vendor/subscription'),
+    pay: (body) => request('POST', '/api/vendor/subscription/pay', body),
+  },
 
   admin: {
     stats: () => request('GET', '/api/admin/stats'),
@@ -75,5 +94,7 @@ export const api = {
     setOrderStatus: (id, status) => request('PATCH', `/api/admin/orders/${id}/status`, { status }),
     inquiries: () => request('GET', '/api/admin/inquiries'),
     replyInquiry: (id, body) => request('POST', `/api/admin/inquiries/${id}/replies`, { body }),
+    vendors: () => request('GET', '/api/admin/vendors'),
+    updateVendor: (id, body) => request('PUT', `/api/admin/vendors/${id}`, body),
   },
 };

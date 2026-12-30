@@ -83,7 +83,7 @@ def run():
         pg.click("#login-form button[type=submit]")
         pg.wait_for_selector(".kpi-grid", timeout=15000)
         settle()
-        check("admin login redirects to /admin overview with KPIs", pg.locator(".kpi").count() == 6)
+        check("admin login redirects to /admin overview with KPIs", pg.locator(".kpi").count() == 8)
 
         # Departments: add via modal → appears in tabs/table + navbar pills → delete via modal
         pg.goto(BASE + "/admin?tab=departments", wait_until="networkidle")

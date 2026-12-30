@@ -11,6 +11,9 @@ import {
   renderLogin, renderRegister, renderAccount, renderNotFound,
 } from './pages.js';
 import { renderAdmin } from './admin.js';
+import {
+  renderVendors, renderStore, renderBecomeVendor, renderVendorDashboard,
+} from './vendor.js';
 
 let routing = false;
 let queued = false;
@@ -44,6 +47,7 @@ async function doRoute() {
   try {
     const mDept = path.match(/^\/department\/([^/]+)$/);
     const mItem = path.match(/^\/item\/([^/]+)$/);
+    const mStore = path.match(/^\/store\/([^/]+)$/);
     if (path === '/') {
       await renderHome(view, params);
     } else if (mDept) {
@@ -68,6 +72,17 @@ async function doRoute() {
     } else if (path === '/admin') {
       title = 'Admin dashboard · Everything Market';
       await renderAdmin(view, params);
+    } else if (path === '/vendors') {
+      title = 'Vendor stores · Everything Market';
+      await renderVendors(view, params);
+    } else if (path === '/become-vendor') {
+      title = 'Sell on Everything Market · Become a vendor';
+      await renderBecomeVendor(view, params);
+    } else if (mStore) {
+      await renderStore(view, decodeURIComponent(mStore[1]));
+    } else if (path === '/vendor') {
+      title = 'Vendor dashboard · Everything Market';
+      await renderVendorDashboard(view, params);
     } else {
       title = 'Page not found · Everything Market';
       renderNotFound(view);
@@ -81,7 +96,7 @@ async function doRoute() {
 
   if (path === '/') {
     title = params.get('q') ? `Search: ${params.get('q')} · Everything Market` : 'Everything Market — Everything. One Market.';
-  } else if (!['/checkout', '/track', '/login', '/register', '/account', '/admin'].includes(path)) {
+  } else if (!['/checkout', '/track', '/login', '/register', '/account', '/admin', '/vendors', '/become-vendor', '/vendor'].includes(path)) {
     const h = view.querySelector('h1');
     if (h) title = `${h.textContent.trim()} · Everything Market`;
   }

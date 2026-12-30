@@ -121,6 +121,7 @@ export function productCard(p) {
       <div class="p-cat"><span class="dot"></span>${esc(p.department.name)}</div>
       <a href="/item/${p.slug}" data-link style="text-decoration:none;color:inherit"><h3 class="p-name">${esc(p.name)}</h3></a>
       <p class="p-tag">${esc(p.tagline)}</p>
+      ${p.vendor ? `<a class="p-sold" href="/store/${esc(p.vendor.slug)}" data-link>Sold by <strong>${esc(p.vendor.store_name)}</strong></a>` : ''}
       <div class="p-meta">
         <span class="p-rating">${starsHtml(p.rating_avg, 13)} ${p.rating_avg ? p.rating_avg.toFixed(1) : 'New'}</span>
         <span class="price-now">${money(p.price_cents)}</span>
@@ -156,6 +157,8 @@ export function pillsHtml() {
   for (const d of state.departments) {
     pills.push(`<a class="pill" href="/department/${d.slug}" data-link data-pill="/department/${d.slug}"><span class="dot" style="background:${esc(d.accent)}"></span>${esc(d.name)}</a>`);
   }
+  pills.push(`<a class="pill pill-soft" href="/vendors" data-link data-pill="/vendors">${icon('home', 15)}<span>Vendors</span></a>`);
+  pills.push(`<a class="pill pill-cta" href="/become-vendor" data-link data-pill="/become-vendor">${icon('spark', 15)}<span>Sell on Everything Market</span></a>`);
   return pills.join('');
 }
 
@@ -181,6 +184,7 @@ export function headerHtml() {
           <button type="button" data-currency="NGN">₦ NGN</button>
         </div>
         <a class="icon-link" href="/track" data-link title="Track an order">${icon('package', 18)}<span class="hide-sm">Track</span></a>
+        <span id="role-link"></span>
         <a class="icon-link" href="/account" data-link id="account-link" title="Account">${icon('user', 18)}<span class="hide-sm">Sign in</span></a>
         <button class="cart-btn" id="cart-btn" type="button" aria-label="Open cart">${icon('cart', 18)}<span class="hide-sm">Cart</span><span class="count" id="cart-count">0</span></button>
       </div>
@@ -203,7 +207,9 @@ export function footerHtml() {
         <a href="/track" data-link>Track an order</a>
         <a href="/account" data-link>My account</a>
         <a href="/register" data-link>Create an account</a>
-        <a href="/admin" data-link>Admin dashboard</a>
+        <a href="/vendors" data-link>Vendor stores</a>
+        <a href="/become-vendor" data-link>Sell on Everything Market</a>
+        <a href="/admin" data-link>Admin sign in</a>
       </div>
       <div class="footer-col">
         <h4>Built by Mohammad Lawal (Abba)</h4>
@@ -228,6 +234,17 @@ export function syncChrome() {
   const acc = document.getElementById('account-link');
   if (acc) {
     acc.innerHTML = `${icon('user', 18)}<span class="hide-sm">${state.user ? esc(state.user.name.split(' ')[0]) : 'Sign in'}</span>`;
+  }
+  const roleLink = document.getElementById('role-link');
+  if (roleLink) {
+    const role = state.user ? state.user.role : null;
+    if (role === 'admin') {
+      roleLink.innerHTML = `<a class="icon-link role-link" href="/admin" data-link title="Admin dashboard">${icon('shield', 18)}<span class="hide-sm">Admin</span></a>`;
+    } else if (role === 'vendor') {
+      roleLink.innerHTML = `<a class="icon-link role-link" href="/vendor" data-link title="Vendor dashboard">${icon('tag', 18)}<span class="hide-sm">Vendor Dashboard</span></a>`;
+    } else {
+      roleLink.innerHTML = '';
+    }
   }
   const path = location.pathname.replace(/\/+$/, '') || '/';
   document.querySelectorAll('#dept-pills .pill').forEach((p) => {

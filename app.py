@@ -7,6 +7,7 @@ import json
 import os
 import re
 import secrets
+import sqlite3
 import sys
 from datetime import datetime, timedelta, timezone
 from functools import wraps
@@ -29,6 +30,23 @@ ORDER_STATUSES = ["placed", "packed", "shipped", "delivered"]
 PAYMENT_METHODS = ["paystack_test", "stripe_test"]
 DELIVERY_METHODS = ["standard", "express"]
 CURRENCY_RATE = NGN_RATE
+
+# Monthly vendor subscription plans (demo / test payments only).
+VENDOR_PLANS = {
+    "starter": {"id": "starter", "name": "Starter", "fee_ngn": 5000, "fee_usd": 4, "listing_limit": 10,
+                "tagline": "Up to 10 listings",
+                "features": ["Up to 10 listings", "Storefront page at /store/<slug>",
+                             "Buyer inquiries inbox with replies", "Monthly billing — test payments only"]},
+    "pro": {"id": "pro", "name": "Pro", "fee_ngn": 15000, "fee_usd": 12, "listing_limit": None,
+            "tagline": "Unlimited listings",
+            "features": ["Unlimited listings", "Storefront page at /store/<slug>",
+                         "Buyer inquiries inbox with replies", "Featured placement in the Vendors directory",
+                         "Monthly billing — test payments only"]},
+}
+VENDOR_STATUSES = ["active", "trial", "past_due", "suspended"]
+# Products of a suspended vendor are hidden from public browsing and cannot be bought.
+PUBLIC_VENDOR_SQL = ("(p.vendor_id IS NULL OR COALESCE((SELECT vv.subscription_status FROM vendor_stores vv "
+                     "WHERE vv.id = p.vendor_id), 'active') != 'suspended')")
 
 # Department attrs that can be used as facets on department pages
 FACET_KEYS = ["Transmission", "Fuel", "Condition", "Year"]
@@ -240,9 +258,12 @@ def create_app():
     # ---- product serialization -------------------------------------------
     PRODUCT_SELECT = """
         SELECT p.*, d.name AS dept_name, d.slug AS dept_slug, d.icon AS dept_icon, d.accent AS dept_accent,
+               v.store_name AS vendor_name, v.slug AS vendor_slug, v.accent AS vendor_accent,
+               v.plan AS vendor_plan, v.subscription_status AS vendor_status,
                COALESCE((SELECT ROUND(AVG(r.rating), 2) FROM reviews r WHERE r.product_id = p.id), 0) AS rating_avg,
                (SELECT COUNT(*) FROM reviews r WHERE r.product_id = p.id) AS rating_count
         FROM products p JOIN departments d ON d.id = p.department_id
+        LEFT JOIN vendor_stores v ON v.id = p.vendor_id
     """
 
     def product_dict(row):
@@ -259,17 +280,23 @@ def create_app():
             "rating_count": int(row["rating_count"] or 0),
             "department": {"id": row["department_id"], "name": row["dept_name"], "slug": row["dept_slug"],
                            "icon": row["dept_icon"], "accent": row["dept_accent"]},
+            "vendor": ({"id": row["vendor_id"], "store_name": row["vendor_name"], "slug": row["vendor_slug"],
+                         "accent": row["vendor_accent"], "plan": row["vendor_plan"],
+                         "subscription_status": row["vendor_status"]} if row["vendor_id"] else None),
         }
 
-    def fetch_product_by_slug(slug, include_inactive=False):
+    def fetch_product_by_slug(slug, include_inactive=False, include_suspended=False):
         row = g.db.execute(PRODUCT_SELECT + " WHERE p.slug = ?", (slug,)).fetchone()
         if not row or (not include_inactive and not row["active"]):
+            return None
+        if not include_suspended and row["vendor_id"] and row["vendor_status"] == "suspended":
             return None
         return product_dict(row)
 
     def fetch_department_by_slug(slug):
         row = g.db.execute(
-            "SELECT d.*, (SELECT COUNT(*) FROM products p WHERE p.department_id = d.id AND p.active = 1) AS product_count "
+            "SELECT d.*, (SELECT COUNT(*) FROM products p WHERE p.department_id = d.id AND p.active = 1 AND "
+            + PUBLIC_VENDOR_SQL + ") AS product_count "
             "FROM departments d WHERE d.slug = ?", (slug,)).fetchone()
         return row
 
@@ -282,8 +309,73 @@ def create_app():
         }
 
     def user_public(row):
-        return {"id": row["id"], "name": row["name"], "email": row["email"], "role": row["role"],
+        d = {"id": row["id"], "name": row["name"], "email": row["email"], "role": row["role"],
+             "created_at": row["created_at"]}
+        if row["role"] == "vendor":
+            vr = g.db.execute("SELECT * FROM vendor_stores WHERE user_id = ?", (row["id"],)).fetchone()
+            d["vendor"] = store_dict(vr) if vr else None
+        return d
+
+    # ---- vendor helpers ----------------------------------------------------
+    def plan_public(plan_id):
+        p = VENDOR_PLANS[plan_id]
+        return {"id": p["id"], "name": p["name"], "fee_ngn": p["fee_ngn"], "fee_usd": p["fee_usd"],
+                "listing_limit": p["listing_limit"], "tagline": p["tagline"], "features": p["features"]}
+
+    def plans_public():
+        return [plan_public("starter"), plan_public("pro")]
+
+    def store_dict(row):
+        pl = VENDOR_PLANS.get(row["plan"], VENDOR_PLANS["starter"])
+        return {
+            "id": row["id"], "store_name": row["store_name"], "slug": row["slug"],
+            "description": row["description"], "phone": row["phone"], "email": row["email"],
+            "location": row["location"], "accent": row["accent"], "plan": row["plan"],
+            "plan_name": pl["name"], "monthly_fee_ngn": row["monthly_fee_ngn"],
+            "monthly_fee_usd": row["monthly_fee_usd"], "listing_limit": pl["listing_limit"],
+            "subscription_status": row["subscription_status"],
+            "next_billing_date": row["next_billing_date"], "created_at": row["created_at"],
+        }
+
+    def payment_dict(row):
+        return {"id": row["id"], "vendor_id": row["vendor_id"], "plan": row["plan"],
+                "plan_name": VENDOR_PLANS.get(row["plan"], VENDOR_PLANS["starter"])["name"],
+                "amount_ngn": row["amount_ngn"], "amount_usd": row["amount_usd"],
+                "method": row["method"], "reference": row["reference"], "status": row["status"],
+                "period_start": row["period_start"], "period_end": row["period_end"],
                 "created_at": row["created_at"]}
+
+    def new_sub_reference():
+        return "SUB-TEST-" + secrets.token_hex(4).upper()
+
+    def record_subscription_payment(conn, store_id, plan, method):
+        """Record a simulated monthly subscription payment and return (payment_id, next_billing_date)."""
+        now_dt = datetime.now(timezone.utc)
+        start = database.now_iso()
+        end_dt = now_dt + timedelta(days=30)
+        pl = VENDOR_PLANS[plan]
+        cur = conn.execute(
+            "INSERT INTO subscription_payments (vendor_id, plan, amount_ngn, amount_usd, method, reference, status, "
+            "period_start, period_end, created_at) VALUES (?, ?, ?, ?, ?, ?, 'paid', ?, ?, ?)",
+            (store_id, plan, pl["fee_ngn"], pl["fee_usd"], method, new_sub_reference(), start,
+             end_dt.strftime("%Y-%m-%dT%H:%M:%SZ"), start))
+        return cur.lastrowid, end_dt.strftime("%Y-%m-%d")
+
+    def vendor_counts(store_id):
+        products = g.db.execute("SELECT COUNT(*) FROM products WHERE vendor_id = ?", (store_id,)).fetchone()[0]
+        active = g.db.execute("SELECT COUNT(*) FROM products WHERE vendor_id = ? AND active = 1",
+                              (store_id,)).fetchone()[0]
+        orders = g.db.execute("SELECT COUNT(DISTINCT order_id) FROM order_items WHERE vendor_id = ?",
+                              (store_id,)).fetchone()[0]
+        agg = g.db.execute(
+            "SELECT COALESCE(SUM(quantity), 0) AS units, COALESCE(SUM(unit_price_cents * quantity), 0) AS rev "
+            "FROM order_items WHERE vendor_id = ?", (store_id,)).fetchone()
+        inq = g.db.execute("SELECT COUNT(*) FROM seller_inquiries WHERE vendor_id = ?", (store_id,)).fetchone()[0]
+        open_inq = g.db.execute("SELECT COUNT(*) FROM seller_inquiries WHERE vendor_id = ? AND status = 'open'",
+                                (store_id,)).fetchone()[0]
+        return {"products": products, "active_products": active, "orders": orders,
+                "units_sold": int(agg["units"]), "revenue_cents": int(agg["rev"]),
+                "inquiries": inq, "open_inquiries": open_inq}
 
     # ---- cart computation -------------------------------------------------
     def compute_cart(cart_row, delivery_method="standard"):
@@ -292,15 +384,17 @@ def create_app():
         rows = g.db.execute(
             "SELECT ci.id, ci.product_id, ci.choices_json, ci.mode, ci.quantity, "
             "p.slug, p.name, p.image, p.price_cents, p.compare_at_cents, p.stock, p.options_json, p.deposit_cents, "
-            "p.active, p.subcategory, d.slug AS dept_slug, d.name AS dept_name, d.accent AS dept_accent "
+            "p.active, p.vendor_id, p.subcategory, d.slug AS dept_slug, d.name AS dept_name, d.accent AS dept_accent, "
+            "COALESCE(v.subscription_status, 'active') AS vendor_status "
             "FROM cart_items ci JOIN products p ON p.id = ci.product_id JOIN departments d ON d.id = p.department_id "
+            "LEFT JOIN vendor_stores v ON v.id = p.vendor_id "
             "WHERE ci.cart_id = ? ORDER BY ci.id", (cart_row["id"],)).fetchall()
         items = []
         subtotal = 0
         all_digital = True
         count = 0
         for r in rows:
-            if not r["active"]:
+            if not r["active"] or r["vendor_status"] == "suspended":
                 continue
             choices = json.loads(r["choices_json"] or "[]")
             options = json.loads(r["options_json"] or "[]")
@@ -314,7 +408,8 @@ def create_app():
                 all_digital = False
             items.append({
                 "id": r["id"], "product_id": r["product_id"], "slug": r["slug"], "name": r["name"],
-                "image": r["image"], "department_slug": r["dept_slug"], "department_name": r["dept_name"],
+                "image": r["image"], "vendor_id": r["vendor_id"],
+                "department_slug": r["dept_slug"], "department_name": r["dept_name"],
                 "accent": r["dept_accent"], "choices": choices, "variant": variant_label(choices, r["mode"]),
                 "mode": r["mode"], "unit_price_cents": unit, "quantity": r["quantity"],
                 "line_total_cents": line_total, "stock": r["stock"], "digital": digital,
@@ -403,6 +498,20 @@ def create_app():
             return fn(*args, **kwargs)
         return wrapper
 
+    def vendor_required(fn):
+        @wraps(fn)
+        def wrapper(*args, **kwargs):
+            if not g.user:
+                return err("Authentication required. Please sign in.", 401)
+            if g.user["role"] != "vendor":
+                return err("Vendor access required. Sign in with a vendor account.", 403)
+            row = g.db.execute("SELECT * FROM vendor_stores WHERE user_id = ?", (g.user["id"],)).fetchone()
+            if not row:
+                return err("Vendor store not found for this account.", 403)
+            g.vendor = dict(row)
+            return fn(*args, **kwargs)
+        return wrapper
+
     # ======================================================================
     # Public config & auth
     # ======================================================================
@@ -417,6 +526,7 @@ def create_app():
             "tax_rate": TAX_RATE,
             "low_stock_threshold": LOW_STOCK,
             "demo_mode": True,
+            "vendor_plans": plans_public(),
         })
 
     @app.post("/api/auth/register")
@@ -472,19 +582,94 @@ def create_app():
     def api_me():
         return ok({"user": user_public(g.user) if g.user else None})
 
+    @app.post("/api/auth/register-vendor")
+    def api_register_vendor():
+        """Create a vendor account + storefront and record its first test-mode monthly subscription payment."""
+        data = request.get_json(silent=True) or {}
+        try:
+            name = clean_str(data.get("name"), "Full name", 80, required=True, minimum=2)
+            email = validate_email(data.get("email"))
+            password = data.get("password") or ""
+            if not isinstance(password, str) or len(password) < 8:
+                raise ValueError("Password must be at least 8 characters")
+            if len(password) > 200:
+                raise ValueError("Password is too long")
+            store_name = clean_str(data.get("store_name"), "Store name", 80, required=True, minimum=2)
+            slug = clean_str(data.get("slug"), "Store URL", 80) or slugify(store_name)
+            if not SLUG_RE.match(slug) or len(slug) < 2:
+                raise ValueError("Store URL may only contain lowercase letters, numbers and dashes")
+            if slug in ("admin", "vendor", "store", "vendors", "api"):
+                raise ValueError("That store URL is reserved — pick another")
+            description = clean_str(data.get("description"), "Store bio", 1000)
+            phone = clean_str(data.get("phone"), "Phone", 40)
+            location = clean_str(data.get("location"), "Location", 120)
+            plan = (data.get("plan") or "starter").strip().lower()
+            if plan not in VENDOR_PLANS:
+                raise ValueError("Choose a subscription plan (starter or pro)")
+            method = (data.get("payment_method") or "paystack_test").strip().lower()
+            if method not in PAYMENT_METHODS:
+                raise ValueError("Choose a test payment method")
+            accent = clean_str(data.get("accent"), "Accent colour", 7) or "#2563eb"
+            if not HEX_RE.match(accent):
+                accent = "#2563eb"
+        except ValueError as e:
+            return err(str(e), 400)
+        if g.db.execute("SELECT id FROM users WHERE email = ?", (email,)).fetchone():
+            return err("An account with that email already exists.", 409)
+        if g.db.execute("SELECT id FROM vendor_stores WHERE slug = ?", (slug,)).fetchone():
+            return err("That store URL is already taken — choose another.", 409)
+        pl = VENDOR_PLANS[plan]
+        now_dt = datetime.now(timezone.utc)
+        next_date = (now_dt + timedelta(days=30)).strftime("%Y-%m-%d")
+        conn = g.db
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            cur = conn.execute(
+                "INSERT INTO users (name, email, password_hash, role, created_at) VALUES (?, ?, ?, 'vendor', ?)",
+                (name, email, generate_password_hash(password), database.now_iso()))
+            user_id = cur.lastrowid
+            sc = conn.execute(
+                "INSERT INTO vendor_stores (user_id, store_name, slug, description, phone, email, location, accent, plan, "
+                "monthly_fee_ngn, monthly_fee_usd, subscription_status, next_billing_date, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)",
+                (user_id, store_name, slug, description, phone, email, location, accent, plan,
+                 pl["fee_ngn"], pl["fee_usd"], next_date, database.now_iso()))
+            store_id = sc.lastrowid
+            pay_id, next_date = record_subscription_payment(conn, store_id, plan, method)
+            conn.execute("UPDATE vendor_stores SET next_billing_date = ? WHERE id = ?", (next_date, store_id))
+            conn.execute("COMMIT")
+        except sqlite3.IntegrityError:
+            conn.execute("ROLLBACK")
+            return err("That email or store URL is already taken.", 409)
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
+        cart_tok = session.get("cart_token")
+        session.clear()
+        if cart_tok:
+            session["cart_token"] = cart_tok
+        session["user_id"] = user_id
+        session.permanent = True
+        urow = conn.execute("SELECT id, name, email, role, created_at FROM users WHERE id = ?", (user_id,)).fetchone()
+        srow = conn.execute("SELECT * FROM vendor_stores WHERE id = ?", (store_id,)).fetchone()
+        prow = conn.execute("SELECT * FROM subscription_payments WHERE id = ?", (pay_id,)).fetchone()
+        return ok({"user": user_public(urow), "store": store_dict(srow), "payment": payment_dict(prow),
+                   "message": "Store created — your test monthly subscription payment is approved (simulated, no real charge)."}, 201)
+
     # ======================================================================
     # Departments & products
     # ======================================================================
     @app.get("/api/departments")
     def api_departments():
         rows = g.db.execute(
-            "SELECT d.*, (SELECT COUNT(*) FROM products p WHERE p.department_id = d.id AND p.active = 1) AS product_count "
+            "SELECT d.*, (SELECT COUNT(*) FROM products p WHERE p.department_id = d.id AND p.active = 1 AND "
+            + PUBLIC_VENDOR_SQL + ") AS product_count "
             "FROM departments d ORDER BY d.sort_order ASC, d.id ASC").fetchall()
         return ok({"departments": [department_dict(r) for r in rows]})
 
     def _department_facets(dept_id):
-        rows = g.db.execute("SELECT subcategory, attrs_json FROM products WHERE department_id = ? AND active = 1",
-                            (dept_id,)).fetchall()
+        rows = g.db.execute("SELECT subcategory, attrs_json FROM products p WHERE p.department_id = ? AND p.active = 1 AND "
+                            + PUBLIC_VENDOR_SQL, (dept_id,)).fetchall()
         subcategories = sorted({r["subcategory"] for r in rows if r["subcategory"]})
         tags = set()
         facets = {k: set() for k in FACET_KEYS}
@@ -517,7 +702,7 @@ def create_app():
     @app.get("/api/products")
     def api_products():
         args = request.args
-        where = ["p.active = 1"]
+        where = ["p.active = 1", PUBLIC_VENDOR_SQL]
         params = []
 
         dept_slug = (args.get("department") or "").strip()
@@ -610,8 +795,8 @@ def create_app():
         } for r in g.db.execute(
             "SELECT * FROM reviews WHERE product_id = ? ORDER BY created_at DESC, id DESC", (product["id"],))]
         related_rows = g.db.execute(
-            PRODUCT_SELECT + " WHERE p.department_id = ? AND p.id != ? AND p.active = 1 "
-            "ORDER BY p.featured DESC, rating_avg DESC LIMIT 4",
+            PRODUCT_SELECT + " WHERE p.department_id = ? AND p.id != ? AND p.active = 1 AND " + PUBLIC_VENDOR_SQL +
+            " ORDER BY p.featured DESC, rating_avg DESC LIMIT 4",
             (product["department"]["id"], product["id"])).fetchall()
         return ok({"product": product, "reviews": reviews,
                    "related": [product_dict(r) for r in related_rows]})
@@ -664,7 +849,7 @@ def create_app():
         except ValueError as e:
             return err(str(e), 400)
         row = g.db.execute(PRODUCT_SELECT + " WHERE p.id = ?", (product_id,)).fetchone()
-        if not row or not row["active"]:
+        if not row or not row["active"] or row["vendor_status"] == "suspended":
             return err("Listing not found.", 404)
         product = product_dict(row)
         try:
@@ -760,13 +945,16 @@ def create_app():
             message = clean_str(data.get("message"), "Message", 2000, required=True, minimum=5)
         except ValueError as e:
             return err(str(e), 400)
-        product = g.db.execute("SELECT id, name FROM products WHERE id = ?", (product_id,)).fetchone()
-        if not product:
+        product = g.db.execute(
+            "SELECT p.id, p.name, p.vendor_id, COALESCE(v.subscription_status, 'active') AS vendor_status "
+            "FROM products p LEFT JOIN vendor_stores v ON v.id = p.vendor_id WHERE p.id = ?", (product_id,)).fetchone()
+        if not product or product["vendor_status"] == "suspended":
             return err("Listing not found.", 404)
         cur = g.db.execute(
-            "INSERT INTO seller_inquiries (product_id, user_id, name, email, message, status, created_at) "
-            "VALUES (?, ?, ?, ?, ?, 'open', ?)",
-            (product_id, g.user["id"] if g.user else None, name, email, message, database.now_iso()))
+            "INSERT INTO seller_inquiries (product_id, user_id, vendor_id, name, email, message, status, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, 'open', ?)",
+            (product_id, g.user["id"] if g.user else None, product["vendor_id"], name, email, message,
+             database.now_iso()))
         return ok({"ok": True, "id": cur.lastrowid,
                    "message": "Your message was sent to the seller. You'll see replies in My Seller Inquiries on your account page."}, 201)
 
@@ -807,9 +995,11 @@ def create_app():
             if not view["items"]:
                 raise ValueError("Your cart is empty.")
             for it in view["items"]:
-                prod = conn.execute("SELECT id, name, stock, active FROM products WHERE id = ?",
-                                    (it["product_id"],)).fetchone()
-                if not prod or not prod["active"]:
+                prod = conn.execute(
+                    "SELECT p.id, p.name, p.stock, p.active, COALESCE(v.subscription_status, 'active') AS vendor_status "
+                    "FROM products p LEFT JOIN vendor_stores v ON v.id = p.vendor_id WHERE p.id = ?",
+                    (it["product_id"],)).fetchone()
+                if not prod or not prod["active"] or prod["vendor_status"] == "suspended":
                     raise ValueError(f"'{it['name']}' is no longer available.")
                 if prod["stock"] < it["quantity"]:
                     raise ValueError(f"Only {prod['stock']} left of '{it['name']}'. Please adjust your cart.")
@@ -838,9 +1028,9 @@ def create_app():
                 if upd.rowcount != 1:
                     raise ValueError(f"'{it['name']}' just went out of stock. Please adjust your cart.")
                 conn.execute(
-                    "INSERT INTO order_items (order_id, product_id, department_id, name, department_name, image, variant, "
-                    "mode, unit_price_cents, quantity) VALUES (?, ?, (SELECT department_id FROM products WHERE id = ?), ?, ?, ?, ?, ?, ?, ?)",
-                    (order_id, it["product_id"], it["product_id"], it["name"], it["department_name"], it["image"],
+                    "INSERT INTO order_items (order_id, product_id, department_id, vendor_id, name, department_name, image, variant, "
+                    "mode, unit_price_cents, quantity) VALUES (?, ?, (SELECT department_id FROM products WHERE id = ?), ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (order_id, it["product_id"], it["product_id"], it.get("vendor_id"), it["name"], it["department_name"], it["image"],
                      it["variant"], it["mode"], it["unit_price_cents"], it["quantity"]))
             conn.execute(
                 "INSERT INTO order_events (order_id, status, note, created_at) VALUES (?, 'placed', ?, ?)",
@@ -901,6 +1091,296 @@ def create_app():
         return ok({"inquiries": out})
 
     # ======================================================================
+    # Vendors — public directory & storefronts
+    # ======================================================================
+    @app.get("/api/vendors")
+    def api_vendors():
+        rows = g.db.execute(
+            "SELECT v.*, (SELECT COUNT(*) FROM products p WHERE p.vendor_id = v.id AND p.active = 1) AS product_count "
+            "FROM vendor_stores v WHERE v.subscription_status != 'suspended' "
+            "ORDER BY (v.plan = 'pro') DESC, product_count DESC, v.id ASC").fetchall()
+        out = []
+        for r in rows:
+            st = store_dict(r)
+            st["product_count"] = int(r["product_count"])
+            out.append(st)
+        return ok({"vendors": out, "total": len(out), "plans": plans_public()})
+
+    @app.get("/api/vendors/<slug>")
+    def api_vendor_storefront(slug):
+        row = g.db.execute("SELECT * FROM vendor_stores WHERE slug = ?", (slug,)).fetchone()
+        if not row or row["subscription_status"] == "suspended":
+            return err("Store not found.", 404)
+        rows = g.db.execute(
+            PRODUCT_SELECT + " WHERE p.vendor_id = ? AND p.active = 1 ORDER BY p.featured DESC, rating_avg DESC, p.id ASC",
+            (row["id"],)).fetchall()
+        st = store_dict(row)
+        st["product_count"] = len(rows)
+        return ok({"store": st, "products": [product_dict(p) for p in rows]})
+
+    # ======================================================================
+    # Vendor dashboard API — strictly role == 'vendor', scoped to own store
+    # ======================================================================
+    def _vendor_assets():
+        products_dir = os.path.join(STATIC_DIR, "img", "products")
+        files = sorted(f for f in os.listdir(products_dir) if f.endswith(".png")) if os.path.isdir(products_dir) else []
+        assets = [f"/static/img/products/{f}" for f in files]
+        assets.sort(key=lambda a: ("placeholder" in a, a))
+        return assets
+
+    def _own_product_or_error(product_id):
+        """Return (row, error_response). Ownership is enforced strictly: 403 for another vendor's listing."""
+        existing = g.db.execute("SELECT * FROM products WHERE id = ?", (product_id,)).fetchone()
+        if not existing:
+            return None, err("Listing not found.", 404)
+        if existing["vendor_id"] != g.vendor["id"]:
+            return None, err("You can only manage listings that belong to your store.", 403)
+        if g.vendor["subscription_status"] == "suspended":
+            return None, err("Your store is suspended. Contact marketplace support to reactivate it.", 403)
+        return existing, None
+
+    @app.get("/api/vendor/assets")
+    @vendor_required
+    def api_vendor_assets():
+        return ok({"assets": _vendor_assets()})
+
+    @app.get("/api/vendor/store")
+    @vendor_required
+    def api_vendor_store():
+        return ok({"store": store_dict(g.vendor), "stats": vendor_counts(g.vendor["id"]),
+                   "plans": plans_public()})
+
+    @app.put("/api/vendor/store")
+    @vendor_required
+    def api_vendor_store_update():
+        data = request.get_json(silent=True) or {}
+        try:
+            store_name = clean_str(data.get("store_name"), "Store name", 80, required=True, minimum=2)
+            description = clean_str(data.get("description"), "Store bio", 1000)
+            phone = clean_str(data.get("phone"), "Phone", 40)
+            location = clean_str(data.get("location"), "Location", 120)
+        except ValueError as e:
+            return err(str(e), 400)
+        g.db.execute("UPDATE vendor_stores SET store_name = ?, description = ?, phone = ?, location = ? WHERE id = ?",
+                     (store_name, description, phone, location, g.vendor["id"]))
+        row = g.db.execute("SELECT * FROM vendor_stores WHERE id = ?", (g.vendor["id"],)).fetchone()
+        return ok({"store": store_dict(row), "message": "Store profile updated."})
+
+    @app.get("/api/vendor/products")
+    @vendor_required
+    def api_vendor_products():
+        rows = g.db.execute(PRODUCT_SELECT + " WHERE p.vendor_id = ? ORDER BY p.id DESC",
+                            (g.vendor["id"],)).fetchall()
+        pl = VENDOR_PLANS[g.vendor["plan"]]
+        return ok({"products": [product_dict(r) for r in rows],
+                   "usage": {"count": len(rows), "limit": pl["listing_limit"], "plan": pl["id"],
+                             "plan_name": pl["name"]}})
+
+    @app.post("/api/vendor/products")
+    @vendor_required
+    def api_vendor_product_create():
+        if g.vendor["subscription_status"] == "suspended":
+            return err("Your store is suspended. Contact marketplace support before adding listings.", 403)
+        try:
+            p = _product_payload(request.get_json(silent=True))
+        except ValueError as e:
+            return err(str(e), 400)
+        pl = VENDOR_PLANS[g.vendor["plan"]]
+        if pl["listing_limit"] is not None:
+            count = g.db.execute("SELECT COUNT(*) FROM products WHERE vendor_id = ?",
+                                 (g.vendor["id"],)).fetchone()[0]
+            if count >= pl["listing_limit"]:
+                return err(f"Your {pl['name']} plan includes up to {pl['listing_limit']} listings. "
+                           "Switch to Pro for unlimited listings.", 403)
+        p["featured"] = 0
+        p["seller_name"] = g.vendor["store_name"]
+        p["seller_contact"] = g.vendor["phone"] or g.vendor["email"]
+        cur = g.db.execute(
+            "INSERT INTO products (department_id, vendor_id, slug, name, tagline, description, price_cents, "
+            "compare_at_cents, stock, badge, featured, seller_name, seller_contact, image, subcategory, deposit_cents, "
+            "attrs_json, options_json, active, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (p["department_id"], g.vendor["id"], p["slug"], p["name"], p["tagline"], p["description"],
+             p["price_cents"], p["compare_at_cents"], p["stock"], p["badge"], p["featured"], p["seller_name"],
+             p["seller_contact"], p["image"], p["subcategory"], p["deposit_cents"], p["attrs_json"],
+             p["options_json"], p["active"], database.now_iso()))
+        row = g.db.execute(PRODUCT_SELECT + " WHERE p.id = ?", (cur.lastrowid,)).fetchone()
+        return ok({"product": product_dict(row)}, 201)
+
+    @app.put("/api/vendor/products/<int:product_id>")
+    @vendor_required
+    def api_vendor_product_update(product_id):
+        existing, error = _own_product_or_error(product_id)
+        if error:
+            return error
+        data = request.get_json(silent=True) or {}
+        merged = {
+            "name": existing["name"], "slug": existing["slug"], "department_id": existing["department_id"],
+            "tagline": existing["tagline"], "description": existing["description"],
+            "price_cents": existing["price_cents"], "compare_at_cents": existing["compare_at_cents"],
+            "stock": existing["stock"], "badge": existing["badge"], "featured": bool(existing["featured"]),
+            "seller_name": existing["seller_name"], "seller_contact": existing["seller_contact"],
+            "image": existing["image"], "subcategory": existing["subcategory"],
+            "deposit_cents": existing["deposit_cents"],
+            "attrs": json.loads(existing["attrs_json"] or "{}"),
+            "options": json.loads(existing["options_json"] or "[]"),
+            "active": bool(existing["active"]),
+        }
+        merged.update(data)
+        try:
+            p = _product_payload(merged, existing_id=product_id)
+        except ValueError as e:
+            return err(str(e), 400)
+        p["featured"] = int(existing["featured"])
+        p["seller_name"] = g.vendor["store_name"]
+        p["seller_contact"] = g.vendor["phone"] or g.vendor["email"]
+        g.db.execute(
+            "UPDATE products SET department_id = ?, slug = ?, name = ?, tagline = ?, description = ?, price_cents = ?, "
+            "compare_at_cents = ?, stock = ?, badge = ?, featured = ?, seller_name = ?, seller_contact = ?, image = ?, "
+            "subcategory = ?, deposit_cents = ?, attrs_json = ?, options_json = ?, active = ? "
+            "WHERE id = ? AND vendor_id = ?",
+            (p["department_id"], p["slug"], p["name"], p["tagline"], p["description"], p["price_cents"],
+             p["compare_at_cents"], p["stock"], p["badge"], p["featured"], p["seller_name"], p["seller_contact"],
+             p["image"], p["subcategory"], p["deposit_cents"], p["attrs_json"], p["options_json"], p["active"],
+             product_id, g.vendor["id"]))
+        row = g.db.execute(PRODUCT_SELECT + " WHERE p.id = ?", (product_id,)).fetchone()
+        return ok({"product": product_dict(row)})
+
+    @app.delete("/api/vendor/products/<int:product_id>")
+    @vendor_required
+    def api_vendor_product_delete(product_id):
+        existing, error = _own_product_or_error(product_id)
+        if error:
+            return error
+        g.db.execute("DELETE FROM products WHERE id = ? AND vendor_id = ?", (product_id, g.vendor["id"]))
+        return ok({"ok": True})
+
+    @app.get("/api/vendor/orders")
+    @vendor_required
+    def api_vendor_orders():
+        vid = g.vendor["id"]
+        rows = g.db.execute(
+            "SELECT o.* FROM orders o WHERE EXISTS (SELECT 1 FROM order_items oi WHERE oi.order_id = o.id AND oi.vendor_id = ?) "
+            "ORDER BY o.created_at DESC, o.id DESC", (vid,)).fetchall()
+        out = []
+        total_rev = 0
+        total_units = 0
+        for r in rows:
+            items = g.db.execute("SELECT * FROM order_items WHERE order_id = ? AND vendor_id = ? ORDER BY id",
+                                 (r["id"], vid)).fetchall()
+            sub = sum(i["unit_price_cents"] * i["quantity"] for i in items)
+            units = sum(i["quantity"] for i in items)
+            total_rev += sub
+            total_units += units
+            out.append({
+                "id": r["id"], "tracking_code": r["tracking_code"], "status": r["status"],
+                "created_at": r["created_at"], "updated_at": r["updated_at"],
+                "customer_name": r["customer_name"], "email": r["email"], "phone": r["phone"],
+                "address": r["address"], "city": r["city"], "state": r["state"], "country": r["country"],
+                "delivery_method": r["delivery_method"], "payment_method": r["payment_method"],
+                "order_total_cents": r["total_cents"],
+                "vendor_subtotal_cents": sub, "vendor_units": units,
+                "items": [{"id": i["id"], "product_id": i["product_id"], "name": i["name"], "image": i["image"],
+                           "variant": i["variant"], "mode": i["mode"], "unit_price_cents": i["unit_price_cents"],
+                           "quantity": i["quantity"], "line_total_cents": i["unit_price_cents"] * i["quantity"]}
+                          for i in items],
+            })
+        return ok({"orders": out, "summary": {"orders": len(out), "units": total_units,
+                                               "revenue_cents": total_rev}})
+
+    def _inquiry_replies(inquiry_id):
+        return [{"id": rp["id"], "sender": rp["sender"], "body": rp["body"], "created_at": rp["created_at"]}
+                for rp in g.db.execute("SELECT * FROM inquiry_replies WHERE inquiry_id = ? ORDER BY id", (inquiry_id,))]
+
+    @app.get("/api/vendor/inquiries")
+    @vendor_required
+    def api_vendor_inquiries():
+        rows = g.db.execute(
+            "SELECT i.*, p.name AS product_name, p.slug AS product_slug, p.image AS product_image, "
+            "d.name AS dept_name, d.accent AS dept_accent "
+            "FROM seller_inquiries i LEFT JOIN products p ON p.id = i.product_id "
+            "LEFT JOIN departments d ON d.id = p.department_id "
+            "WHERE i.vendor_id = ? ORDER BY (i.status = 'open') DESC, i.created_at DESC, i.id DESC",
+            (g.vendor["id"],)).fetchall()
+        out = []
+        for r in rows:
+            out.append({
+                "id": r["id"], "product_id": r["product_id"], "product_name": r["product_name"],
+                "product_slug": r["product_slug"], "product_image": r["product_image"],
+                "department_name": r["dept_name"], "accent": r["dept_accent"],
+                "name": r["name"], "email": r["email"], "message": r["message"],
+                "status": r["status"], "created_at": r["created_at"], "replies": _inquiry_replies(r["id"]),
+            })
+        return ok({"inquiries": out,
+                   "open_count": sum(1 for i in out if i["status"] == "open")})
+
+    @app.post("/api/vendor/inquiries/<int:inquiry_id>/replies")
+    @vendor_required
+    def api_vendor_inquiry_reply(inquiry_id):
+        existing = g.db.execute("SELECT * FROM seller_inquiries WHERE id = ?", (inquiry_id,)).fetchone()
+        if not existing:
+            return err("Inquiry not found.", 404)
+        if existing["vendor_id"] != g.vendor["id"]:
+            return err("You can only reply to inquiries sent to your own store.", 403)
+        data = request.get_json(silent=True) or {}
+        try:
+            body = clean_str(data.get("body"), "Reply", 2000, required=True, minimum=2)
+        except ValueError as e:
+            return err(str(e), 400)
+        now = database.now_iso()
+        g.db.execute("BEGIN IMMEDIATE")
+        try:
+            g.db.execute("INSERT INTO inquiry_replies (inquiry_id, sender, body, created_at) VALUES (?, 'seller', ?, ?)",
+                         (inquiry_id, body, now))
+            g.db.execute("UPDATE seller_inquiries SET status = 'answered' WHERE id = ?", (inquiry_id,))
+            g.db.execute("COMMIT")
+        except Exception:
+            g.db.execute("ROLLBACK")
+            raise
+        return ok({"ok": True, "status": "answered", "replies": _inquiry_replies(inquiry_id)}, 201)
+
+    @app.get("/api/vendor/subscription")
+    @vendor_required
+    def api_vendor_subscription():
+        payments = g.db.execute(
+            "SELECT * FROM subscription_payments WHERE vendor_id = ? ORDER BY created_at DESC, id DESC",
+            (g.vendor["id"],)).fetchall()
+        pl = VENDOR_PLANS[g.vendor["plan"]]
+        count = g.db.execute("SELECT COUNT(*) FROM products WHERE vendor_id = ?", (g.vendor["id"],)).fetchone()[0]
+        return ok({"store": store_dict(g.vendor), "plans": plans_public(),
+                   "payments": [payment_dict(p) for p in payments],
+                   "usage": {"count": count, "limit": pl["listing_limit"], "plan": pl["id"], "plan_name": pl["name"]}})
+
+    @app.post("/api/vendor/subscription/pay")
+    @vendor_required
+    def api_vendor_subscription_pay():
+        if g.vendor["subscription_status"] == "suspended":
+            return err("Your store is suspended by the marketplace admin. Contact support to reactivate it.", 403)
+        data = request.get_json(silent=True) or {}
+        plan = (data.get("plan") or g.vendor["plan"]).strip().lower()
+        if plan not in VENDOR_PLANS:
+            return err("Choose a subscription plan (starter or pro)", 400)
+        method = (data.get("method") or "paystack_test").strip().lower()
+        if method not in PAYMENT_METHODS:
+            return err("Choose a test payment method", 400)
+        pl = VENDOR_PLANS[plan]
+        conn = g.db
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            pay_id, next_date = record_subscription_payment(conn, g.vendor["id"], plan, method)
+            conn.execute(
+                "UPDATE vendor_stores SET plan = ?, monthly_fee_ngn = ?, monthly_fee_usd = ?, "
+                "subscription_status = 'active', next_billing_date = ? WHERE id = ?",
+                (plan, pl["fee_ngn"], pl["fee_usd"], next_date, g.vendor["id"]))
+            conn.execute("COMMIT")
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
+        store_row = conn.execute("SELECT * FROM vendor_stores WHERE id = ?", (g.vendor["id"],)).fetchone()
+        pay_row = conn.execute("SELECT * FROM subscription_payments WHERE id = ?", (pay_id,)).fetchone()
+        return ok({"store": store_dict(store_row), "payment": payment_dict(pay_row),
+                   "message": f"Test payment approved — {pl['name']} plan active until {next_date} (simulated, no real charge)."})
+
+    # ======================================================================
     # Admin API
     # ======================================================================
     @app.get("/api/admin/stats")
@@ -928,11 +1408,21 @@ def create_app():
             "SELECT p.id, p.slug, p.name, p.stock, p.image, d.name AS dept_name, d.accent AS dept_accent "
             "FROM products p JOIN departments d ON d.id = p.department_id "
             "WHERE p.active = 1 AND p.stock <= ? ORDER BY p.stock ASC, p.id ASC LIMIT 6", (LOW_STOCK,)).fetchall()
+        vendors_total = g.db.execute("SELECT COUNT(*) FROM vendor_stores").fetchone()[0]
+        vendors_suspended = g.db.execute(
+            "SELECT COUNT(*) FROM vendor_stores WHERE subscription_status = 'suspended'").fetchone()[0]
+        sub_pay = g.db.execute(
+            "SELECT COUNT(*) AS c, COALESCE(SUM(amount_ngn), 0) AS ngn, COALESCE(SUM(amount_usd), 0) AS usd "
+            "FROM subscription_payments WHERE status = 'paid'").fetchone()
         return ok({
             "revenue_cents": total_rev["s"], "orders": total_rev["c"],
             "avg_order_cents": round(total_rev["s"] / total_rev["c"]) if total_rev["c"] else 0,
             "active_products": active_products, "departments": departments,
             "open_inquiries": open_inq, "low_stock": low_stock,
+            "vendors": vendors_total, "active_vendors": vendors_total - vendors_suspended,
+            "suspended_vendors": vendors_suspended,
+            "subscription_payments": sub_pay["c"],
+            "subscription_revenue_ngn": sub_pay["ngn"], "subscription_revenue_usd": sub_pay["usd"],
             "revenue_by_department": [{
                 "name": r["name"], "accent": r["accent"], "slug": r["slug"],
                 "revenue_cents": r["revenue_cents"], "units": r["units"]} for r in rev_by_dept],
@@ -956,11 +1446,7 @@ def create_app():
     @app.get("/api/admin/assets")
     @admin_required
     def api_admin_assets():
-        products_dir = os.path.join(STATIC_DIR, "img", "products")
-        files = sorted(f for f in os.listdir(products_dir) if f.endswith(".png")) if os.path.isdir(products_dir) else []
-        assets = [f"/static/img/products/{f}" for f in files]
-        assets.sort(key=lambda a: ("placeholder" in a, a))
-        return ok({"assets": assets})
+        return ok({"assets": _vendor_assets()})
 
     def _product_payload(data, existing_id=None):
         if not isinstance(data, dict):
@@ -1260,10 +1746,91 @@ def create_app():
                    for rp in g.db.execute("SELECT * FROM inquiry_replies WHERE inquiry_id = ? ORDER BY id", (inquiry_id,))]
         return ok({"ok": True, "status": "answered", "replies": replies}, 201)
 
+    # ---- admin vendors & subscriptions -----------------------------------
+    @app.get("/api/admin/vendors")
+    @admin_required
+    def api_admin_vendors():
+        rows = g.db.execute(
+            "SELECT v.*, u.name AS owner_name, u.email AS owner_email, "
+            "(SELECT COUNT(*) FROM products p WHERE p.vendor_id = v.id) AS product_count, "
+            "(SELECT COUNT(*) FROM products p WHERE p.vendor_id = v.id AND p.active = 1) AS active_product_count, "
+            "(SELECT COUNT(DISTINCT oi.order_id) FROM order_items oi WHERE oi.vendor_id = v.id) AS orders_count, "
+            "(SELECT COALESCE(SUM(oi.unit_price_cents * oi.quantity), 0) FROM order_items oi WHERE oi.vendor_id = v.id) AS revenue_cents, "
+            "(SELECT COALESCE(SUM(sp.amount_ngn), 0) FROM subscription_payments sp WHERE sp.vendor_id = v.id AND sp.status = 'paid') AS paid_ngn, "
+            "(SELECT COALESCE(SUM(sp.amount_usd), 0) FROM subscription_payments sp WHERE sp.vendor_id = v.id AND sp.status = 'paid') AS paid_usd, "
+            "(SELECT COUNT(*) FROM subscription_payments sp WHERE sp.vendor_id = v.id AND sp.status = 'paid') AS payments_count "
+            "FROM vendor_stores v JOIN users u ON u.id = v.user_id ORDER BY v.id ASC").fetchall()
+        out = []
+        for r in rows:
+            d = store_dict(r)
+            d.update({"owner_name": r["owner_name"], "owner_email": r["owner_email"],
+                      "product_count": int(r["product_count"]),
+                      "active_product_count": int(r["active_product_count"]),
+                      "orders_count": int(r["orders_count"]), "revenue_cents": int(r["revenue_cents"]),
+                      "paid_ngn": int(r["paid_ngn"]), "paid_usd": int(r["paid_usd"]),
+                      "payments_count": int(r["payments_count"])})
+            out.append(d)
+        summary = {
+            "total": len(out),
+            "active": sum(1 for v in out if v["subscription_status"] != "suspended"),
+            "suspended": sum(1 for v in out if v["subscription_status"] == "suspended"),
+            "pro": sum(1 for v in out if v["plan"] == "pro"),
+            "starter": sum(1 for v in out if v["plan"] == "starter"),
+            "revenue_ngn": sum(v["paid_ngn"] for v in out),
+            "revenue_usd": sum(v["paid_usd"] for v in out),
+            "payments": sum(v["payments_count"] for v in out),
+            "orders_count": sum(v["orders_count"] for v in out),
+        }
+        return ok({"vendors": out, "summary": summary, "plans": plans_public()})
+
+    @app.put("/api/admin/vendors/<int:vendor_id>")
+    @admin_required
+    def api_admin_vendor_update(vendor_id):
+        existing = g.db.execute("SELECT * FROM vendor_stores WHERE id = ?", (vendor_id,)).fetchone()
+        if not existing:
+            return err("Vendor store not found.", 404)
+        data = request.get_json(silent=True) or {}
+        action = (data.get("action") or "").strip().lower()
+        status = (data.get("subscription_status") or "").strip().lower()
+        plan = (data.get("plan") or "").strip().lower()
+        new_status = existing["subscription_status"]
+        new_plan = existing["plan"]
+        if action:
+            if action == "suspend":
+                new_status = "suspended"
+            elif action in ("activate", "approve"):
+                new_status = "active"
+            else:
+                return err("Unknown action. Use 'suspend' or 'activate'.", 400)
+        if status:
+            if status not in VENDOR_STATUSES:
+                return err("Status must be one of: " + ", ".join(VENDOR_STATUSES), 400)
+            new_status = status
+        if plan:
+            if plan not in VENDOR_PLANS:
+                return err("Plan must be starter or pro.", 400)
+            new_plan = plan
+        pl = VENDOR_PLANS[new_plan]
+        sql = "UPDATE vendor_stores SET plan = ?, monthly_fee_ngn = ?, monthly_fee_usd = ?, subscription_status = ?"
+        params = [new_plan, pl["fee_ngn"], pl["fee_usd"], new_status]
+        if data.get("next_billing_date") not in (None, ""):
+            next_billing = clean_str(data.get("next_billing_date"), "Next billing date", 20)
+            if not re.match(r"^\d{4}-\d{2}-\d{2}$", next_billing):
+                return err("Next billing date must look like 2027-01-30.", 400)
+            sql += ", next_billing_date = ?"
+            params.append(next_billing)
+        g.db.execute(sql + " WHERE id = ?", params + [vendor_id])
+        row = g.db.execute(
+            "SELECT v.*, u.name AS owner_name, u.email AS owner_email FROM vendor_stores v "
+            "JOIN users u ON u.id = v.user_id WHERE v.id = ?", (vendor_id,)).fetchone()
+        d = store_dict(row)
+        d.update({"owner_name": row["owner_name"], "owner_email": row["owner_email"]})
+        return ok({"vendor": d, "store": d, "message": f"{d['store_name']} updated."})
+
     # ======================================================================
     # Pages: gated admin shell + SPA fallback
     # ======================================================================
-    def _access_page(code, title, message):
+    def _access_page(code, title, message, next_path="/admin"):
         html = f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>{code} · {title} — Everything Market</title>
 <style>body{{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:#0b1220;color:#f4f1ea;
@@ -1273,17 +1840,27 @@ letter-spacing:.08em}}h1{{font-size:34px;letter-spacing:-.03em;margin:18px 0 8px
 a{{display:inline-block;margin:8px 6px 0;padding:12px 20px;border-radius:999px;text-decoration:none;font-weight:600;
 background:#f4f1ea;color:#0b1220}}a.ghost{{background:transparent;color:#f4f1ea;border:1px solid #33405a}}</style></head>
 <body><main><span class="badge">{code}</span><h1>{title}</h1><p>{message}</p>
-<a href="/login?next=/admin">Sign in</a><a class="ghost" href="/">Back to the store</a></main></body></html>"""
+<a href="/login?next={next_path}">Sign in</a><a class="ghost" href="/">Back to the store</a></main></body></html>"""
         return html
 
     @app.get("/admin")
     def admin_page():
         if not g.user:
             return _access_page(401, "Sign in required",
-                                "The admin dashboard is restricted to store administrators. Sign in with an admin account to continue."), 401
+                                "The admin dashboard is restricted to store administrators. Sign in with an admin account to continue.", "/admin"), 401
         if g.user["role"] != "admin":
             return _access_page(403, "Admins only",
-                                "Your account doesn't have admin access to this dashboard."), 403
+                                "Your account doesn't have admin access to this dashboard.", "/"), 403
+        return send_from_directory(STATIC_DIR, "index.html")
+
+    @app.get("/vendor")
+    def vendor_page():
+        if not g.user:
+            return _access_page(401, "Sign in required",
+                                "The vendor dashboard is for registered vendor stores. Sign in with your vendor account to continue.", "/vendor"), 401
+        if g.user["role"] != "vendor":
+            return _access_page(403, "Vendors only",
+                                "This dashboard is for vendor accounts only. Vendor stores manage their own listings, orders and billing here.", "/"), 403
         return send_from_directory(STATIC_DIR, "index.html")
 
     @app.get("/", defaults={"path": ""})
@@ -1333,5 +1910,6 @@ if __name__ == "__main__":
     port = int(os.environ.get("PORT", "5000"))
     print(f"\n  Everything Market is running at http://{host}:{port}")
     print("  Demo customer:  demo@everythingmarket.test / Demo1234!")
-    print("  Demo admin:     admin@everythingmarket.test / Admin1234!\n")
+    print("  Demo admin:     admin@everythingmarket.test / Admin1234!")
+    print("  Demo vendor:    vendor@everythingmarket.test / Vendor1234!  (store: /store/everything-auto-gadgets)\n")
     application.run(host=host, port=port, debug=False, threaded=True)

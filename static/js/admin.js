@@ -12,6 +12,7 @@ const TABS = [
   { id: 'listings', label: 'Listings', icon: 'tag' },
   { id: 'orders', label: 'Orders', icon: 'package' },
   { id: 'inquiries', label: 'Inquiries', icon: 'inbox' },
+  { id: 'vendors', label: 'Vendors & Subscriptions', icon: 'home' },
 ];
 const ORDER_STATUSES = ['placed', 'packed', 'shipped', 'delivered'];
 
@@ -123,6 +124,8 @@ export async function renderAdmin(view, params) {
         <div class="kpi"><div class="label">Departments</div><div class="value">${s.departments}</div><div class="sub"><a href="/admin?tab=departments" data-link style="color:var(--accent);font-weight:700;text-decoration:none">Manage departments →</a></div><span class="kpi-ic">${icon('box', 18)}</span></div>
         <div class="kpi ${s.open_inquiries ? 'warn' : ''}"><div class="label">Open seller inquiries</div><div class="value">${s.open_inquiries}</div><div class="sub"><a href="/admin?tab=inquiries" data-link style="color:var(--accent);font-weight:700;text-decoration:none">Open inbox →</a></div><span class="kpi-ic">${icon('inbox', 18)}</span></div>
         <div class="kpi ${s.low_stock ? 'warn' : ''}"><div class="label">Low stock alerts</div><div class="value">${s.low_stock}</div><div class="sub">listings at ≤ ${state.config.low_stock_threshold || 5} units</div><span class="kpi-ic">${icon('info', 18)}</span></div>
+        <div class="kpi"><div class="label">Vendor stores</div><div class="value">${s.vendors || 0}</div><div class="sub">${s.active_vendors || 0} active · ${s.suspended_vendors || 0} suspended · <a href="/admin?tab=vendors" data-link style="color:var(--accent);font-weight:700;text-decoration:none">Manage vendors →</a></div><span class="kpi-ic">${icon('home', 18)}</span></div>
+        <div class="kpi accent"><div class="label">Subscription revenue (test)</div><div class="value">₦${Number(s.subscription_revenue_ngn || 0).toLocaleString('en-NG')}</div><div class="sub">$${Number(s.subscription_revenue_usd || 0).toLocaleString('en-US')} · ${s.subscription_payments || 0} test monthly payments</div><span class="kpi-ic">${icon('card', 18)}</span></div>
       </div>
 
       <div class="admin-two-col fade-up">
@@ -603,6 +606,88 @@ export async function renderAdmin(view, params) {
     });
   };
 
+  /* ------------------------------------------- VENDORS & SUBSCRIPTIONS ---- */
+  const VENDOR_STATUS_LABELS = { active: 'Active', trial: 'Trial', past_due: 'Past due', suspended: 'Suspended' };
+  const adminVendorStatus = (status) => `<span class="v-status" data-status="${esc(status)}">${esc(VENDOR_STATUS_LABELS[status] || status)}</span>`;
+
+  const vendorsTab = async () => {
+    const { vendors, summary } = await api.admin.vendors();
+    content.innerHTML = `
+      <div class="kpi-grid fade-up">
+        <div class="kpi accent"><div class="label">Vendor stores</div><div class="value">${summary.total}</div><div class="sub">${summary.active} active · ${summary.suspended} suspended</div><span class="kpi-ic">${icon('home', 18)}</span></div>
+        <div class="kpi"><div class="label">Subscription revenue (test)</div><div class="value">₦${Number(summary.revenue_ngn).toLocaleString('en-NG')}</div><div class="sub">$${Number(summary.revenue_usd).toLocaleString('en-US')} · ${summary.payments} monthly payments</div><span class="kpi-ic">${icon('card', 18)}</span></div>
+        <div class="kpi"><div class="label">Plan mix</div><div class="value">${summary.pro}<span style="font-size:15px;font-weight:700;letter-spacing:0"> Pro</span> · ${summary.starter}<span style="font-size:15px;font-weight:700;letter-spacing:0"> Starter</span></div><div class="sub">${summary.orders_count} orders included vendor items</div><span class="kpi-ic">${icon('tag', 18)}</span></div>
+      </div>
+      <div class="admin-toolbar">
+        <div class="left"><span class="muted" style="font-size:13.5px">${vendors.length} vendor stores · suspend/activate or override plans · monthly subscriptions are <strong>DEMO test payments only</strong></span></div>
+        <span class="demo-pill" style="color:#b45309;background:#fff7ed;border-color:#fdba74"><span class="dot" style="background:#ea580c"></span> TEST MODE BILLING</span>
+      </div>
+      <div class="table-wrap fade-up">
+        <table class="data" style="min-width:1020px">
+          <thead><tr><th>Store</th><th>Owner</th><th>Plan</th><th>Status</th><th>Next billing</th><th>Listings</th><th>Sales (own items)</th><th>Paid (test)</th><th style="text-align:right">Actions</th></tr></thead>
+          <tbody id="vendors-body">
+            ${vendors.map((v) => `<tr data-vendor-row="${v.id}">
+              <td><div class="cell-flex">
+                  <span class="v-avatar sm" style="background:${esc(v.accent || '#2563eb')}">${esc((v.store_name || '?').slice(0, 1).toUpperCase())}</span>
+                  <div><div class="cell-name"><a href="/store/${esc(v.slug)}" data-link target="_blank" style="color:inherit">${esc(v.store_name)}</a></div>
+                  <div class="cell-sub">/store/${esc(v.slug)}</div></div>
+                </div></td>
+              <td><div class="cell-name">${esc(v.owner_name)}</div><div class="cell-sub">${esc(v.owner_email)}</div></td>
+              <td><select class="select" data-vendor-plan="${v.id}" data-current="${esc(v.plan)}" aria-label="Plan for ${esc(v.store_name)}" style="padding:6px 10px;font-size:12.5px">
+                  <option value="starter" ${v.plan === 'starter' ? 'selected' : ''}>Starter — ₦5,000/$4</option>
+                  <option value="pro" ${v.plan === 'pro' ? 'selected' : ''}>Pro — ₦15,000/$12</option>
+                </select>
+                <div class="cell-sub">₦${Number(v.monthly_fee_ngn).toLocaleString('en-NG')} · $${v.monthly_fee_usd}/mo</div></td>
+              <td>${adminVendorStatus(v.subscription_status)}${v.subscription_status === 'suspended' ? '<div class="cell-sub">Hidden from public</div>' : ''}</td>
+              <td class="muted" style="white-space:nowrap">${esc(v.next_billing_date || '—')}</td>
+              <td><strong>${v.active_product_count}</strong> active<div class="cell-sub">${v.product_count} total</div></td>
+              <td><strong>${money(v.revenue_cents)}</strong><div class="cell-sub">${v.orders_count} order${v.orders_count === 1 ? '' : 's'}</div></td>
+              <td><strong>₦${Number(v.paid_ngn).toLocaleString('en-NG')}</strong><div class="cell-sub">$${Number(v.paid_usd).toLocaleString('en-US')} · ${v.payments_count} payment${v.payments_count === 1 ? '' : 's'}</div></td>
+              <td style="text-align:right;white-space:nowrap">
+                ${v.subscription_status === 'suspended'
+                  ? `<button class="btn btn-primary btn-xs" type="button" data-vendor-action="activate" data-vendor-id="${v.id}">${icon('check', 13)} Activate</button>`
+                  : `<button class="btn btn-danger btn-xs" type="button" data-vendor-action="suspend" data-vendor-id="${v.id}">${icon('shield', 13)} Suspend</button>`}
+              </td>
+            </tr>`).join('')}
+          </tbody>
+        </table>
+      </div>`;
+
+    content.querySelectorAll('[data-vendor-action]').forEach((b) => {
+      b.addEventListener('click', async () => {
+        const id = Number(b.dataset.vendorId);
+        const action = b.dataset.vendorAction;
+        const v = vendors.find((x) => x.id === id);
+        if (action === 'suspend' && !window.confirm(`Suspend “${v.store_name}”? Their storefront and listings are hidden from buyers until reactivated.`)) return;
+        b.disabled = true;
+        try {
+          await api.admin.updateVendor(id, { action });
+          toast(action === 'suspend' ? `“${v.store_name}” suspended — hidden from the marketplace` : `“${v.store_name}” activated`, 'success');
+          await reload();
+        } catch (err) {
+          toast(err.message, 'error');
+          b.disabled = false;
+        }
+      });
+    });
+    content.querySelectorAll('[data-vendor-plan]').forEach((sel) => {
+      sel.addEventListener('change', async () => {
+        const id = Number(sel.dataset.vendorPlan);
+        const prev = sel.dataset.current;
+        sel.disabled = true;
+        try {
+          const res = await api.admin.updateVendor(id, { plan: sel.value });
+          toast(`${res.vendor.store_name} → ${res.vendor.plan_name} plan`, 'success');
+          await reload();
+        } catch (err) {
+          toast(err.message, 'error');
+          sel.disabled = false;
+          sel.value = prev;
+        }
+      });
+    });
+  };
+
   // ---- initial load ----------------------------------------------------
   try {
     const stats = await api.admin.stats();
@@ -617,6 +702,7 @@ export async function renderAdmin(view, params) {
       else if (tab === 'departments') await departmentsTab();
       else if (tab === 'listings') await listingsTab();
       else if (tab === 'orders') await ordersTab();
+      else if (tab === 'vendors') await vendorsTab();
       else await inquiriesTab();
     } catch (e) {
       content.innerHTML = `<div class="form-error">${esc(e.message || 'Could not load this tab.')}</div>`;

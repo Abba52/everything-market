@@ -1,5 +1,6 @@
-"""Seed data for Everything Market: departments, listings, demo accounts, orders, inquiries."""
+"""Seed data for Everything Market: departments, listings, demo accounts, vendors, orders, inquiries."""
 import json
+import secrets
 from datetime import datetime, timedelta, timezone
 
 from werkzeug.security import generate_password_hash
@@ -14,6 +15,40 @@ DIGITAL_DEPARTMENT_SLUG = "digital"
 
 DEMO_CUSTOMER = {"name": "Mohammad Lawal", "email": "demo@everythingmarket.test", "password": "Demo1234!"}
 DEMO_ADMIN = {"name": "Mohammad Lawal", "email": "admin@everythingmarket.test", "password": "Admin1234!"}
+DEMO_VENDOR = {"name": "Mohammad Lawal", "email": "vendor@everythingmarket.test", "password": "Vendor1234!"}
+
+VENDOR_PLANS = {
+    "starter": {"name": "Starter", "fee_ngn": 5000, "fee_usd": 4, "listing_limit": 10},
+    "pro": {"name": "Pro", "fee_ngn": 15000, "fee_usd": 12, "listing_limit": None},
+}
+
+# Demo vendor stores (idempotent — see seed_vendors). Each owns the seeded products
+# of the departments listed in "depts". The first is the documented demo vendor login.
+DEMO_VENDORS = [
+    {
+        "store_name": "Everything Auto & Gadgets", "slug": "everything-auto-gadgets",
+        "description": "Inspected cars, phones, audio and smart gadgets — every unit checked before it goes live, with deposit reservations on our Lekki lot.",
+        "phone": "+234 806 611 8474", "location": "Lekki, Lagos", "accent": "#2563eb",
+        "plan": "pro", "depts": ["cars", "gadgets"], "created_days_ago": 18,
+        "owner": DEMO_VENDOR,
+    },
+    {
+        "store_name": "Lagos Style & Pantry", "slug": "lagos-style-pantry",
+        "description": "Kitchen favourites, hand-stitched fashion and warm home pieces — sourced from makers and kitchens across Lagos.",
+        "phone": "+234 806 611 8474", "location": "Yaba, Lagos", "accent": "#c2410c",
+        "plan": "pro", "depts": ["food", "clothes-shoes", "home-living"], "created_days_ago": 9,
+        "owner": {"name": "Amara Okafor", "email": "amara@lagosstylepantry.test", "password": None},
+        "email": "hello@lagosstylepantry.test",
+    },
+    {
+        "store_name": "Everything Digital Studio", "slug": "everything-digital-studio",
+        "description": "Ready-to-use digital kits — the ecommerce starter kit, content calendars, contract packs and lead-capture templates.",
+        "phone": "+234 806 611 8474", "location": "Remote · Nigeria", "accent": "#0ea5e9",
+        "plan": "starter", "depts": ["digital"], "created_days_ago": 4,
+        "owner": {"name": "Tobi Adewale", "email": "tobi@everythingdigital.test", "password": None},
+        "email": "hello@everythingdigital.test",
+    },
+]
 
 ICON_KEYS = ["car", "food", "clothes", "gadgets", "home", "digital", "tag", "box", "star", "spark"]
 
@@ -630,3 +665,74 @@ def seed_all(conn):
                 "INSERT INTO inquiry_replies (inquiry_id, sender, body, created_at) VALUES (?, 'seller', ?, ?)",
                 (cur.lastrowid, inq["reply"], _iso(created + timedelta(hours=5))),
             )
+
+
+def seed_vendors(conn):
+    """Create the demo vendor accounts/stores and attribute products, orders and inquiries.
+
+    Idempotent: safe to run on a fresh database (after seed_all) and on an existing
+    database being upgraded to the multi-vendor schema.
+    """
+    now = _now_dt()
+    now_s = _iso(now)
+
+    for spec_index, spec in enumerate(DEMO_VENDORS):
+        owner = spec["owner"]
+        urow = conn.execute("SELECT id FROM users WHERE email = ?", (owner["email"],)).fetchone()
+        if urow:
+            user_id = urow["id"]
+            conn.execute("UPDATE users SET role = 'vendor' WHERE id = ? AND role != 'admin'", (user_id,))
+        else:
+            pw = owner.get("password") or secrets.token_urlsafe(18)
+            cur = conn.execute(
+                "INSERT INTO users (name, email, password_hash, role, created_at) VALUES (?, ?, ?, 'vendor', ?)",
+                (owner["name"], owner["email"], generate_password_hash(pw), now_s),
+            )
+            user_id = cur.lastrowid
+
+        vrow = conn.execute("SELECT * FROM vendor_stores WHERE user_id = ? OR slug = ?",
+                            (user_id, spec["slug"])).fetchone()
+        plan = VENDOR_PLANS[spec["plan"]]
+        created = now - timedelta(days=spec["created_days_ago"])
+        period_end = created + timedelta(days=30)
+        store_email = spec.get("email") or owner["email"]
+        if not vrow:
+            cur = conn.execute(
+                "INSERT INTO vendor_stores (user_id, store_name, slug, description, phone, email, location, accent, plan, "
+                "monthly_fee_ngn, monthly_fee_usd, subscription_status, next_billing_date, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)",
+                (user_id, spec["store_name"], spec["slug"], spec["description"], spec["phone"], store_email,
+                 spec["location"], spec["accent"], spec["plan"], plan["fee_ngn"], plan["fee_usd"],
+                 period_end.strftime("%Y-%m-%d"), _iso(created)),
+            )
+            store_id = cur.lastrowid
+        else:
+            store_id = vrow["id"]
+
+        # One paid test-mode subscription payment covering the store's current period.
+        has_pay = conn.execute("SELECT COUNT(*) FROM subscription_payments WHERE vendor_id = ?",
+                               (store_id,)).fetchone()[0]
+        if not has_pay:
+            ref = f"SUB-TEST-SEED-{spec['slug'][:8].upper().replace('-', '')}-{spec_index + 1:02d}"
+            conn.execute(
+                "INSERT INTO subscription_payments (vendor_id, plan, amount_ngn, amount_usd, method, reference, status, "
+                "period_start, period_end, created_at) VALUES (?, ?, ?, ?, 'paystack_test', ?, 'paid', ?, ?, ?)",
+                (store_id, spec["plan"], plan["fee_ngn"], plan["fee_usd"], ref,
+                 _iso(created), _iso(period_end), _iso(created)),
+            )
+
+        # Attribute any still-unowned seeded products of this store's departments.
+        placeholders = ",".join("?" for _ in spec["depts"])
+        conn.execute(
+            f"UPDATE products SET vendor_id = ? WHERE vendor_id IS NULL AND department_id IN "
+            f"(SELECT id FROM departments WHERE slug IN ({placeholders}))",
+            [store_id] + list(spec["depts"]),
+        )
+
+    # Backfill order items and inquiries that predate vendor attribution.
+    conn.execute(
+        "UPDATE order_items SET vendor_id = (SELECT p.vendor_id FROM products p WHERE p.id = order_items.product_id) "
+        "WHERE vendor_id IS NULL AND product_id IS NOT NULL")
+    conn.execute(
+        "UPDATE seller_inquiries SET vendor_id = (SELECT p.vendor_id FROM products p WHERE p.id = seller_inquiries.product_id) "
+        "WHERE vendor_id IS NULL AND product_id IS NOT NULL")

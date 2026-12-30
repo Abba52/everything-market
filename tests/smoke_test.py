@@ -21,6 +21,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from datetime import datetime, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APP = os.path.join(ROOT, "app.py")
@@ -427,6 +428,266 @@ def main():
         st, acct_orders, _ = buyer.get("/api/account/orders")
         check("customer order history includes the new order (matched by email)",
               st == 200 and any(o["tracking_code"] == order["tracking_code"] for o in acct_orders["orders"]))
+
+        print("== 13. Multi-vendor: seeded stores, public directory & storefronts ==")
+        st, vres, _ = guest.get("/api/vendors")
+        vendor_list = vres.get("vendors", [])
+        v_slugs = [v["slug"] for v in vendor_list]
+        check("GET /api/vendors lists the 3 seeded demo stores with product counts",
+              st == 200 and {"everything-auto-gadgets", "lagos-style-pantry", "everything-digital-studio"} <= set(v_slugs)
+              and all(v["product_count"] > 0 for v in vendor_list), str(v_slugs))
+        check("vendors directory includes the two monthly plans (Starter ₦5,000/$4, Pro ₦15,000/$12)",
+              [(p["id"], p["fee_ngn"], p["fee_usd"]) for p in vres.get("plans", [])]
+              == [("starter", 5000, 4), ("pro", 15000, 12)])
+        st, sf, _ = guest.get("/api/vendors/everything-auto-gadgets")
+        check("GET /api/vendors/<slug> returns store info and its own active products",
+              st == 200 and sf["store"]["store_name"] == "Everything Auto & Gadgets"
+              and sf["store"]["plan"] == "pro" and len(sf["products"]) == 8
+              and all(p["vendor"]["slug"] == "everything-auto-gadgets" for p in sf["products"]))
+        st, pdv, _ = guest.get("/api/products/toyota-camry-2019")
+        check("product detail is attributed to its vendor store (Sold by link source)",
+              st == 200 and pdv["product"]["vendor"]["store_name"] == "Everything Auto & Gadgets"
+              and pdv["product"]["vendor"]["slug"] == "everything-auto-gadgets")
+        check("SPA routes serve the app shell for /vendors, /become-vendor and /store/<slug>",
+              guest.get("/vendors")[0] == 200 and guest.get("/become-vendor")[0] == 200
+              and guest.get("/store/everything-auto-gadgets")[0] == 200)
+        st, dcfg, _ = guest.get("/api/config")
+        check("config exposes the vendor plans",
+              st == 200 and len(dcfg.get("vendor_plans", [])) == 2)
+
+        print("== 14. Vendor auth & strict role gates ==")
+        vendor = Client()
+        st, r, _ = vendor.post("/api/auth/login", {"email": "vendor@everythingmarket.test", "password": "Vendor1234!"})
+        check("demo vendor signs in with role 'vendor' and its store attached",
+              st == 200 and r["user"]["role"] == "vendor"
+              and r["user"]["vendor"]["slug"] == "everything-auto-gadgets")
+        check("GET /vendor gate: guest 401, buyer 403, vendor 200",
+              guest.get("/vendor")[0] == 401 and buyer.get("/vendor")[0] == 403 and vendor.get("/vendor")[0] == 200)
+        check("vendor is blocked (403) from /admin and every /api/admin/* endpoint",
+              vendor.get("/admin")[0] == 403
+              and vendor.get("/api/admin/stats")[0] == 403
+              and vendor.get("/api/admin/vendors")[0] == 403
+              and vendor.get("/api/admin/products")[0] == 403
+              and vendor.get("/api/admin/orders")[0] == 403
+              and vendor.get("/api/admin/inquiries")[0] == 403
+              and vendor.post("/api/admin/products", {"name": "Hack", "department_id": 1, "price_cents": 100})[0] == 403
+              and vendor.put("/api/admin/products/1", {"price_cents": 1})[0] == 403
+              and vendor.delete("/api/admin/products/1")[0] == 403
+              and vendor.put("/api/admin/vendors/1", {"action": "activate"})[0] == 403)
+        check("buyer and admin are blocked (403) from the vendor-only API; guest gets 401",
+              buyer.get("/api/vendor/store")[0] == 403 and admin2.get("/api/vendor/store")[0] == 403
+              and buyer.get("/api/vendor/orders")[0] == 403 and buyer.post("/api/vendor/products", {})[0] == 403
+              and guest.get("/api/vendor/orders")[0] == 401 and guest.get("/api/vendor/subscription")[0] == 401)
+
+        print("== 15. Vendor registration + test monthly subscription ==")
+        st, depts_v, _ = guest.get("/api/departments")
+        dept_ids = {d["slug"]: d["id"] for d in depts_v["departments"]}
+        stamp = int(time.time())
+        v1_email = f"vendor-smoke-{stamp}@example.com"
+        store_slug = f"smoke-test-shop-{stamp}"
+        store_name = f"Smoke Test Shop {stamp}"
+        v1 = Client()
+        st, r, _ = v1.post("/api/auth/register-vendor", {
+            "name": "Smoke Vendor One", "email": v1_email, "password": "VendorPass1!",
+            "store_name": store_name, "slug": store_slug, "description": "Automated smoke-test store.",
+            "phone": "+234 806 611 8474", "location": "Ikeja, Lagos", "plan": "starter",
+            "payment_method": "paystack_test"})
+        check("POST /api/auth/register-vendor creates vendor account + store + signs in (201)",
+              st == 201 and r["user"]["role"] == "vendor" and r["user"]["vendor"]["slug"] == store_slug
+              and r["store"]["subscription_status"] == "active" and r["store"]["plan"] == "starter",
+              str(st) + " " + str(r)[:200])
+        check("first test monthly payment recorded (₦5,000 / $4, paystack_test, SUB-TEST ref, paid)",
+              r["payment"]["amount_ngn"] == 5000 and r["payment"]["amount_usd"] == 4
+              and r["payment"]["method"] == "paystack_test" and r["payment"]["status"] == "paid"
+              and r["payment"]["reference"].startswith("SUB-TEST-"))
+        days_left = (datetime.strptime(r["store"]["next_billing_date"], "%Y-%m-%d").date()
+                     - datetime.now(timezone.utc).date()).days
+        check("next billing date is set ~30 days ahead", 28 <= days_left <= 30, str(r["store"]["next_billing_date"]))
+        st, rdup, _ = guest.post("/api/auth/register-vendor", {
+            "name": "Dup", "email": v1_email, "password": "VendorPass1!", "store_name": "Another Store", "plan": "starter"})
+        check("vendor signup rejects duplicate email (409)", st == 409)
+        st, rdup, _ = guest.post("/api/auth/register-vendor", {
+            "name": "Dup", "email": f"vendor-dup-{stamp}@example.com", "password": "VendorPass1!",
+            "store_name": "Another Store", "slug": store_slug, "plan": "starter"})
+        check("vendor signup rejects duplicate store slug (409)", st == 409)
+        st, rdup, _ = guest.post("/api/auth/register-vendor", {
+            "name": "Bad Plan", "email": f"vendor-bad-{stamp}@example.com", "password": "VendorPass1!",
+            "store_name": "Bad Plan Store", "slug": f"bad-plan-{stamp}", "plan": "platinum"})
+        check("vendor signup rejects an unknown plan (400)", st == 400)
+        st, rdup, _ = guest.post("/api/auth/register-vendor", {
+            "name": "Short Pw", "email": f"vendor-short-{stamp}@example.com", "password": "short",
+            "store_name": "Short Pw Store", "slug": f"short-pw-{stamp}", "plan": "starter"})
+        check("vendor signup rejects a short password (400)", st == 400)
+
+        print("== 16. Vendor store profile, own product CRUD, cross-vendor isolation ==")
+        st, r, _ = v1.put("/api/vendor/store", {"store_name": store_name, "description": "Updated bio.",
+                                                  "phone": "+234 806 611 8474", "location": "Yaba, Lagos"})
+        check("vendor updates its own store bio / location",
+              st == 200 and r["store"]["description"] == "Updated bio." and r["store"]["location"] == "Yaba, Lagos")
+        st, r, _ = v1.post("/api/vendor/products", {
+            "name": "Smoke Test Torch", "department_id": dept_ids["gadgets"], "tagline": "Bright test torch",
+            "description": "Created by the vendor smoke test.", "price_cents": 3500, "stock": 6,
+            "image": "/static/img/products/placeholder.png"})
+        check("vendor creates a listing in its own store (201, never featured)",
+              st == 201 and r["product"]["vendor"]["slug"] == store_slug
+              and r["product"]["seller_name"] == store_name and r["product"]["featured"] is False,
+              str(st) + " " + str(r)[:200])
+        p1 = r["product"]
+        st, r, _ = v1.put(f"/api/vendor/products/{p1['id']}", {"price_cents": 4200, "stock": 9})
+        check("vendor edits its own listing price & stock",
+              st == 200 and r["product"]["price_cents"] == 4200 and r["product"]["stock"] == 9)
+        st, sf1, _ = guest.get(f"/api/vendors/{store_slug}")
+        check("new store + listing are live for public browsing",
+              st == 200 and sf1["store"]["store_name"] == store_name
+              and any(p["slug"] == p1["slug"] for p in sf1["products"]))
+        st, q, _ = guest.get("/api/products?q=Smoke+Test+Torch")
+        check("new vendor listing appears in public search",
+              st == 200 and any(p["slug"] == p1["slug"] for p in q["products"]))
+        st, auto_store, _ = guest.get("/api/vendors/everything-auto-gadgets")
+        auto_prod = next(p for p in auto_store["products"] if p["slug"] == "dell-xps-13-2022")
+        st1, _, _ = v1.put(f"/api/vendor/products/{auto_prod['id']}", {"price_cents": 1})
+        st2, _, _ = v1.delete(f"/api/vendor/products/{auto_prod['id']}")
+        check("vendor is blocked (403) from editing or deleting another vendor's listing",
+              st1 == 403 and st2 == 403, f"{st1} {st2}")
+        st3, _, _ = vendor.put(f"/api/vendor/products/{p1['id']}", {"price_cents": 1})
+        st4, _, _ = vendor.delete(f"/api/vendor/products/{p1['id']}")
+        check("demo vendor is blocked (403) from editing or deleting the new vendor's listing",
+              st3 == 403 and st4 == 403, f"{st3} {st4}")
+        st, pd1, _ = guest.get(f"/api/products/{p1['slug']}")
+        check("blocked cross-vendor attempts left the listing untouched",
+              st == 200 and pd1["product"]["price_cents"] == 4200 and pd1["product"]["stock"] == 9)
+
+        print("== 17. Buyer buys a new vendor's product; per-vendor order isolation ==")
+        shop2 = Client()
+        st, r, _ = shop2.post("/api/cart/items", {"product_id": p1["id"], "choices": [], "quantity": 2})
+        check("buyer adds the new vendor's listing to cart (201)", st == 201)
+        st, r, _ = shop2.post("/api/cart/items", {"product_id": auto_prod["id"], "choices": [], "quantity": 1})
+        check("buyer adds a demo vendor's listing to the same cart (201)", st == 201)
+        vbuyer_email = f"vendor-buyer-{stamp}@example.com"
+        st, r, _ = shop2.post("/api/checkout", {
+            "name": "Vendor Buyer", "email": vbuyer_email, "phone": "+234 800 111 2222",
+            "address": "4 Market Road", "city": "Lagos", "state": "Lagos", "country": "Nigeria",
+            "delivery_method": "standard", "payment_method": "paystack_test"})
+        order2 = r.get("order") if r else None
+        check("buyer checks out a mixed-vendor cart (201, EM-#####)",
+              st == 201 and order2 and re.match(r"^EM-\d{5}$", order2["tracking_code"])
+              and len(order2["items"]) == 2, str(st) + " " + str(r)[:200])
+        st, vo, _ = v1.get("/api/vendor/orders")
+        mine = next((o for o in (vo.get("orders") or []) if o["tracking_code"] == order2["tracking_code"]), None)
+        check("selling vendor sees the order with ONLY its own line items + its own subtotal",
+              st == 200 and mine and len(mine["items"]) == 1 and mine["items"][0]["quantity"] == 2
+              and mine["vendor_subtotal_cents"] == 8400 and mine["vendor_units"] == 2
+              and mine["items"][0]["name"] != auto_prod["name"], str(mine)[:200])
+        st, auto_orders, _ = vendor.get("/api/vendor/orders")
+        auto_mine = next((o for o in auto_orders["orders"] if o["tracking_code"] == order2["tracking_code"]), None)
+        check("the other vendor sees the same order with ONLY its own item + subtotal (no cross-vendor leakage)",
+              st == 200 and auto_mine and len(auto_mine["items"]) == 1
+              and auto_mine["items"][0]["name"] == auto_prod["name"]
+              and auto_mine["vendor_subtotal_cents"] == auto_prod["price_cents"], str(auto_mine)[:200])
+        st, dash, _ = v1.get("/api/vendor/store")
+        check("vendor dashboard stats reflect only its sale (1 order, 2 units, 8400 cents)",
+              st == 200 and dash["stats"]["orders"] == 1 and dash["stats"]["units_sold"] == 2
+              and dash["stats"]["revenue_cents"] == 8400, str(dash.get("stats")))
+
+        print("== 18. Vendor inquiry isolation + replies ==")
+        st, r, _ = buyer.post("/api/inquiries", {"product_id": p1["id"], "name": "Smoke Tester", "email": email,
+                                                    "message": "Is the smoke test torch water resistant?"})
+        inq2 = r.get("id") if r else None
+        check("buyer inquiry on the new vendor's listing is created (201)", st == 201 and inq2)
+        st, vi, _ = v1.get("/api/vendor/inquiries")
+        check("vendor sees the inquiry sent to its own listing",
+              st == 200 and any(i["id"] == inq2 for i in vi["inquiries"]))
+        st, auto_i, _ = vendor.get("/api/vendor/inquiries")
+        check("the other vendor does NOT see that inquiry (isolation)",
+              st == 200 and not any(i["id"] == inq2 for i in auto_i["inquiries"]))
+        st, _, _ = vendor.post(f"/api/vendor/inquiries/{inq2}/replies", {"body": "Not your inquiry."})
+        check("vendor cannot reply to another vendor's inquiry (403)", st == 403)
+        st, r, _ = v1.post(f"/api/vendor/inquiries/{inq2}/replies", {"body": "Yes — IP67 water resistant."})
+        check("vendor replies to its own inquiry (201, marked answered)", st == 201 and r["status"] == "answered")
+        st, acct_inq, _ = buyer.get("/api/account/inquiries")
+        mine_inq2 = next((i for i in acct_inq["inquiries"] if i["id"] == inq2), None)
+        check("buyer sees the vendor reply in their account inquiries",
+              st == 200 and mine_inq2 and mine_inq2["replies"][-1]["body"] == "Yes — IP67 water resistant.")
+
+        print("== 19. Plan limits + test subscription billing ==")
+        st, sub, _ = v1.get("/api/vendor/subscription")
+        check("vendor subscription shows plan, billing date, both plans and payment history",
+              st == 200 and sub["store"]["plan"] == "starter" and sub["usage"]["limit"] == 10
+              and len(sub["plans"]) == 2 and len(sub["payments"]) >= 1)
+        created = 1
+        cap_ok = True
+        for i in range(9):
+            st, r, _ = v1.post("/api/vendor/products", {
+                "name": f"Smoke Cap Item {i + 1}", "department_id": dept_ids["gadgets"],
+                "price_cents": 1000 + i, "stock": 3, "image": "/static/img/products/placeholder.png"})
+            if st == 201:
+                created += 1
+            else:
+                cap_ok = False
+                break
+        check("Starter plan allows up to 10 listings", cap_ok and created == 10, str(created))
+        st, r, _ = v1.post("/api/vendor/products", {
+            "name": "Smoke Over Cap", "department_id": dept_ids["gadgets"], "price_cents": 999, "stock": 1})
+        check("11th listing on Starter is refused (403) with an upgrade hint",
+              st == 403 and "Pro" in (r.get("error") or ""), str(st) + " " + str(r)[:120])
+        st, r, _ = v1.post("/api/vendor/subscription/pay", {"plan": "pro", "method": "stripe_test"})
+        check("vendor switches to Pro with a test monthly payment (₦15,000 / $12, stripe_test)",
+              st == 200 and r["store"]["plan"] == "pro" and r["payment"]["amount_ngn"] == 15000
+              and r["payment"]["amount_usd"] == 12 and r["payment"]["method"] == "stripe_test"
+              and r["payment"]["reference"].startswith("SUB-TEST-"))
+        st, r, _ = v1.post("/api/vendor/products", {
+            "name": "Smoke Over Cap Now Allowed", "department_id": dept_ids["gadgets"], "price_cents": 999, "stock": 1})
+        check("after upgrading to Pro, the 11th listing is accepted (201)", st == 201)
+        st, sub2, _ = v1.get("/api/vendor/subscription")
+        check("billing history now holds 2 payments and the plan is Pro",
+              st == 200 and len(sub2["payments"]) == 2 and sub2["store"]["plan"] == "pro")
+        st, r, _ = v1.post("/api/vendor/subscription/pay", {"plan": "platinum"})
+        check("invalid plan switch is rejected (400)", st == 400)
+
+        print("== 20. Admin vendors management + suspension hides the store publicly ==")
+        st, av, _ = admin2.get("/api/admin/vendors")
+        check("admin lists all vendor stores with owner, plan, status, counts and revenue summary",
+              st == 200 and len(av["vendors"]) >= 4 and av["summary"]["total"] == len(av["vendors"])
+              and av["summary"]["payments"] >= 5 and av["summary"]["revenue_ngn"] >= 40000
+              and any(v["slug"] == store_slug for v in av["vendors"]), str(av.get("summary")))
+        st, stats2, _ = admin2.get("/api/admin/stats")
+        check("admin stats include vendor count and subscription revenue",
+              st == 200 and stats2["vendors"] >= 4 and stats2["subscription_revenue_ngn"] >= 40000
+              and stats2["active_vendors"] >= 3)
+        auto_v = next(v for v in av["vendors"] if v["slug"] == "everything-auto-gadgets")
+        st, r, _ = admin2.put(f"/api/admin/vendors/{auto_v['id']}", {"action": "suspend"})
+        check("admin suspends the demo vendor store", st == 200 and r["vendor"]["subscription_status"] == "suspended")
+        st, vres2, _ = guest.get("/api/vendors")
+        check("suspended store disappears from the public vendors directory",
+              st == 200 and not any(v["slug"] == "everything-auto-gadgets" for v in vres2["vendors"]))
+        st, _, _ = guest.get("/api/vendors/everything-auto-gadgets")
+        check("suspended storefront returns 404 publicly", st == 404)
+        st, _, _ = guest.get("/api/products/toyota-camry-2019")
+        check("suspended vendor's product detail is hidden (404)", st == 404)
+        st, plist, _ = guest.get("/api/products?q=camry")
+        check("suspended vendor's products are excluded from search/listing",
+              st == 200 and not any(p["slug"] == "toyota-camry-2019" for p in plist["products"]))
+        st, _, _ = vendor.post("/api/vendor/products", {
+            "name": "Suspended Product", "department_id": dept_ids["cars"], "price_cents": 100, "stock": 1})
+        check("suspended vendor cannot add listings (403)", st == 403)
+        st, _, _ = vendor.post("/api/vendor/subscription/pay", {"plan": "pro"})
+        check("suspended vendor cannot self-reactivate by 'paying' (403)", st == 403)
+        st, r, _ = admin2.put(f"/api/admin/vendors/{auto_v['id']}", {"action": "activate"})
+        check("admin reactivates the store", st == 200 and r["vendor"]["subscription_status"] == "active")
+        check("after reactivation the storefront + products are public again",
+              guest.get("/api/vendors/everything-auto-gadgets")[0] == 200
+              and guest.get("/api/products/toyota-camry-2019")[0] == 200)
+        st, r, _ = admin2.put(f"/api/admin/vendors/{auto_v['id']}", {"plan": "starter"})
+        check("admin overrides a vendor's plan (pro -> starter, fees updated to ₦5,000/$4)",
+              st == 200 and r["vendor"]["plan"] == "starter" and r["vendor"]["monthly_fee_ngn"] == 5000
+              and r["vendor"]["monthly_fee_usd"] == 4)
+        st, r, _ = admin2.put(f"/api/admin/vendors/{auto_v['id']}", {"plan": "pro"})
+        check("admin restores the Pro plan (₦15,000 / $12)",
+              st == 200 and r["vendor"]["plan"] == "pro" and r["vendor"]["monthly_fee_ngn"] == 15000)
+        st, r, _ = admin2.put(f"/api/admin/vendors/{auto_v['id']}", {"action": "explode"})
+        check("unknown admin vendor action is rejected (400)", st == 400)
+        st, _, _ = admin2.put("/api/admin/vendors/99999", {"action": "suspend"})
+        check("unknown vendor id returns 404", st == 404)
 
     finally:
         stop_server(proc)
