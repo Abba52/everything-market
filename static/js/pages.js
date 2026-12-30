@@ -282,7 +282,7 @@ export function openContactModal(p) {
     <p class="modal-sub">Message <strong>${esc(p.seller_name || 'the seller')}</strong> about “${esc(p.name)}”. Replies are saved and appear in <a href="/account" data-link data-modal-close style="font-weight:700">My Seller Inquiries</a>.</p>
     <form id="inquiry-form">
       <div class="form-grid">
-        <div class="field"><label for="inq-name">Your name</label><input class="input" id="inq-name" name="name" required value="${esc(u ? u.name : '')}" placeholder="Ada Obi"></div>
+        <div class="field"><label for="inq-name">Your name</label><input class="input" id="inq-name" name="name" required value="${esc(u ? u.name : '')}" placeholder="Mohammad Lawal"></div>
         <div class="field"><label for="inq-email">Email</label><input class="input" id="inq-email" name="email" type="email" required value="${esc(u ? u.email : '')}" placeholder="you@example.com"></div>
         <div class="field span-2"><label for="inq-msg">Message</label><textarea class="input" id="inq-msg" name="message" required minlength="5" placeholder="Hi, is this still available? Can I book an inspection or ask about the specs?"></textarea></div>
       </div>
@@ -651,9 +651,9 @@ export async function renderCheckout(view) {
           <h2 class="card-title"><span class="step-num">1</span> Contact & delivery address</h2>
           ${!state.user ? `<p class="form-note">Checking out as a guest. <a href="/login?next=${encodeURIComponent('/checkout')}" data-link style="font-weight:700">Sign in</a> to save this order to your account history.</p>` : ''}
           <div class="form-grid">
-            <div class="field"><label for="co-name">Full name</label><input class="input" id="co-name" name="name" required value="${esc(state.user ? state.user.name : '')}" placeholder="Ada Obi"></div>
+            <div class="field"><label for="co-name">Full name</label><input class="input" id="co-name" name="name" required value="${esc(state.user ? state.user.name : '')}" placeholder="Mohammad Lawal"></div>
             <div class="field"><label for="co-email">Email (for tracking)</label><input class="input" id="co-email" name="email" type="email" required value="${esc(state.user ? state.user.email : '')}" placeholder="you@example.com"></div>
-            <div class="field"><label for="co-phone">Phone</label><input class="input" id="co-phone" name="phone" placeholder="+234 800 000 0000"></div>
+            <div class="field"><label for="co-phone">Phone</label><input class="input" id="co-phone" name="phone" placeholder="+234 806 611 8474"></div>
             <div class="field"><label for="co-country">Country</label><input class="input" id="co-country" name="country" value="Nigeria"></div>
             <div class="field span-2"><label for="co-address">Street address</label><input class="input" id="co-address" name="address" required placeholder="12 Admiralty Way"></div>
             <div class="field"><label for="co-city">City</label><input class="input" id="co-city" name="city" required placeholder="Lekki"></div>
@@ -955,7 +955,7 @@ export async function renderRegister(view, params) {
       <p class="auth-sub">It takes a few seconds — your orders, reviews and seller chats stay in one place.</p>
       <div id="auth-error"></div>
       <form id="register-form">
-        <div class="field"><label for="reg-name">Full name</label><input class="input" id="reg-name" name="name" required minlength="2" autocomplete="name" placeholder="Ada Obi"></div>
+        <div class="field"><label for="reg-name">Full name</label><input class="input" id="reg-name" name="name" required minlength="2" autocomplete="name" placeholder="Mohammad Lawal"></div>
         <div class="field"><label for="reg-email">Email</label><input class="input" id="reg-email" name="email" type="email" required autocomplete="email" placeholder="you@example.com"></div>
         <div class="field"><label for="reg-password">Password</label><input class="input" id="reg-password" name="password" type="password" required minlength="8" autocomplete="new-password" placeholder="At least 8 characters"></div>
         <div class="field"><label for="reg-confirm">Confirm password</label><input class="input" id="reg-confirm" name="confirm" type="password" required autocomplete="new-password" placeholder="Repeat your password"></div>

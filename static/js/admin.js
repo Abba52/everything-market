@@ -344,7 +344,7 @@ export async function renderAdmin(view, params) {
           <div class="field"><label for="lp-stock">Stock</label><input class="input" id="lp-stock" name="stock" type="number" min="0" required value="${product ? product.stock : 10}"></div>
           <div class="field"><label for="lp-badge">Badge (optional)</label><input class="input" id="lp-badge" name="badge" maxlength="40" value="${esc(product ? product.badge || '' : '')}" placeholder="New, Bestseller, Verified…"></div>
           <div class="field"><label for="lp-seller">Seller name</label><input class="input" id="lp-seller" name="seller_name" maxlength="80" value="${esc(product ? product.seller_name : '')}" placeholder="Ada Motors"></div>
-          <div class="field"><label for="lp-contact">Seller contact</label><input class="input" id="lp-contact" name="seller_contact" maxlength="120" value="${esc(product ? product.seller_contact : '')}" placeholder="+234 800 000 0000"></div>
+          <div class="field"><label for="lp-contact">Seller contact</label><input class="input" id="lp-contact" name="seller_contact" maxlength="120" value="${esc(product ? product.seller_contact : '')}" placeholder="+234 806 611 8474"></div>
           <div class="field span-2"><label for="lp-image">Artwork (local PNG)</label><select class="input" id="lp-image" name="image">
             ${imgList.map((a) => `<option value="${esc(a)}" ${product && product.image === a ? 'selected' : ''}>${esc(a.split('/').pop())}</option>`).join('')}
           </select></div>

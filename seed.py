@@ -12,8 +12,8 @@ SHIPPING_CENTS = {"standard": 790, "express": 1690}
 LOW_STOCK_THRESHOLD = 5
 DIGITAL_DEPARTMENT_SLUG = "digital"
 
-DEMO_CUSTOMER = {"name": "Ada Obi", "email": "demo@everythingmarket.test", "password": "Demo1234!"}
-DEMO_ADMIN = {"name": "Tobi Admin", "email": "admin@everythingmarket.test", "password": "Admin1234!"}
+DEMO_CUSTOMER = {"name": "Mohammad Lawal", "email": "demo@everythingmarket.test", "password": "Demo1234!"}
+DEMO_ADMIN = {"name": "Mohammad Lawal", "email": "admin@everythingmarket.test", "password": "Admin1234!"}
 
 ICON_KEYS = ["car", "food", "clothes", "gadgets", "home", "digital", "tag", "box", "star", "spark"]
 
@@ -63,7 +63,7 @@ PRODUCTS = [
                        "Inspected and verified by the Everything Market cars team before listing. Reserve with a deposit "
                        "or contact Ada Motors to book an inspection.",
         "price": 14800, "compare_at": 16200, "stock": 1, "badge": "Verified", "featured": True,
-        "seller_name": "Ada Motors", "seller_contact": "+234 803 555 0142", "deposit": 500,
+        "seller_name": "Ada Motors", "seller_contact": "+234 806 611 8474", "deposit": 500,
         "attrs": {"Year": "2019", "Mileage": "62,400 mi", "Transmission": "Automatic", "Fuel": "Petrol",
                   "Condition": "Foreign used", "Location": "Lekki, Lagos", "Colour": "Celestial Silver"},
         "options": [],
@@ -75,7 +75,7 @@ PRODUCTS = [
         "description": "Barely run-in Accord EX-L with leather interior, sunroof and full Honda service records. "
                        "Single owner, garage kept, and verified by our Abuja inspection partner.",
         "price": 19500, "compare_at": None, "stock": 1, "badge": "Low mileage", "featured": True,
-        "seller_name": "Ada Motors", "seller_contact": "+234 803 555 0142", "deposit": 700,
+        "seller_name": "Ada Motors", "seller_contact": "+234 806 611 8474", "deposit": 700,
         "attrs": {"Year": "2021", "Mileage": "38,200 mi", "Transmission": "Automatic", "Fuel": "Petrol",
                   "Condition": "Foreign used", "Location": "Wuse, Abuja", "Colour": "Platinum Pearl"},
         "options": [],
@@ -87,7 +87,7 @@ PRODUCTS = [
         "description": "Roomy, smooth-riding RX 350 with a recent full service, new tyres and clean interior. "
                        "Locally used and priced to move this month.",
         "price": 22900, "compare_at": 24500, "stock": 1, "badge": "Price drop", "featured": False,
-        "seller_name": "Ada Motors", "seller_contact": "+234 803 555 0142", "deposit": 800,
+        "seller_name": "Ada Motors", "seller_contact": "+234 806 611 8474", "deposit": 800,
         "attrs": {"Year": "2017", "Mileage": "88,100 mi", "Transmission": "Automatic", "Fuel": "Petrol",
                   "Condition": "Locally used", "Location": "Ikeja, Lagos", "Colour": "Obsidian Black"},
         "options": [],
@@ -99,7 +99,7 @@ PRODUCTS = [
         "description": "Economical, easy to park and cheap to run. The Rio EX has air conditioning that blows cold, "
                        "a recent oil change, and clean bodywork all round.",
         "price": 8900, "compare_at": None, "stock": 1, "badge": "Great value", "featured": False,
-        "seller_name": "Ada Motors", "seller_contact": "+234 803 555 0142", "deposit": 300,
+        "seller_name": "Ada Motors", "seller_contact": "+234 806 611 8474", "deposit": 300,
         "attrs": {"Year": "2018", "Mileage": "71,500 mi", "Transmission": "Manual", "Fuel": "Petrol",
                   "Condition": "Locally used", "Location": "Ibadan, Oyo", "Colour": "Sporty Blue"},
         "options": [],
@@ -112,7 +112,7 @@ PRODUCTS = [
         "description": "Our signature smoky jollof cooked fresh to order, packed hot with fried plantain, coleslaw and "
                        "your choice of grilled chicken or beef. Serves a crowd — ideal for weekends and small events.",
         "price": 14.90, "compare_at": None, "stock": 40, "badge": "Bestseller", "featured": True,
-        "seller_name": "Mama Tope Kitchen", "seller_contact": "+234 810 555 0117", "deposit": None,
+        "seller_name": "Mama Tope Kitchen", "seller_contact": "+234 806 611 8474", "deposit": None,
         "attrs": {"Prep time": "45 min", "Dietary": ["Spicy", "Halal"], "Kitchen": "Surulere, Lagos"},
         "options": [{"name": "Portion", "choices": [
             {"label": "Serves 4", "delta": 0}, {"label": "Serves 6", "delta": 700},
@@ -125,7 +125,7 @@ PRODUCTS = [
         "description": "Tender beef skewers coated in our house yaji spice, chargrilled to order and packed with "
                        "sliced onions, tomatoes and extra yaji. Ready in under half an hour.",
         "price": 12.00, "compare_at": None, "stock": 60, "badge": None, "featured": False,
-        "seller_name": "Suya Republic", "seller_contact": "+234 802 555 0199", "deposit": None,
+        "seller_name": "Suya Republic", "seller_contact": "+234 806 611 8474", "deposit": None,
         "attrs": {"Prep time": "25 min", "Dietary": ["Spicy", "High protein"], "Kitchen": "Yaba, Lagos"},
         "options": [{"name": "Portion", "choices": [
             {"label": "10 pcs", "delta": 0}, {"label": "20 pcs", "delta": 1000}]}],
@@ -137,7 +137,7 @@ PRODUCTS = [
         "description": "A hand-picked basket of cooking staples from Kano markets, dispatched same day. Every basket is "
                        "weighed, sorted and packed the morning it ships.",
         "price": 8.50, "compare_at": None, "stock": 35, "badge": "Fresh daily", "featured": False,
-        "seller_name": "Lagos Pantry Co.", "seller_contact": "+234 805 555 0163", "deposit": None,
+        "seller_name": "Lagos Pantry Co.", "seller_contact": "+234 806 611 8474", "deposit": None,
         "attrs": {"Prep time": "Same-day dispatch", "Dietary": ["Vegan", "Fresh"], "Origin": "Kano → Lagos"},
         "options": [{"name": "Size", "choices": [
             {"label": "Starter (3 kg)", "delta": 0}, {"label": "Family (6 kg)", "delta": 700}]}],
@@ -149,7 +149,7 @@ PRODUCTS = [
         "description": "Five balanced meals cooked by our in-house chef, chilled, labelled and delivered in one box. "
                        "Swap between jollof, stir-fry and grilled protein — reheat in minutes.",
         "price": 38.00, "compare_at": None, "stock": 25, "badge": "New", "featured": True,
-        "seller_name": "Lagos Pantry Co.", "seller_contact": "+234 805 555 0163", "deposit": None,
+        "seller_name": "Lagos Pantry Co.", "seller_contact": "+234 806 611 8474", "deposit": None,
         "attrs": {"Prep time": "60 min", "Dietary": ["High protein", "Chef-made"], "Delivery": "Chilled box"},
         "options": [{"name": "Portion", "choices": [
             {"label": "5 meals", "delta": 0}, {"label": "10 meals", "delta": 3400}]}],
@@ -162,7 +162,7 @@ PRODUCTS = [
         "description": "A relaxed, mid-weight overshirt cut from a breathable linen-cotton blend. Layer it over a tee "
                        "or button it up — it softens with every wash.",
         "price": 46.00, "compare_at": 58.00, "stock": 28, "badge": "Bestseller", "featured": True,
-        "seller_name": "Stitch & Thread", "seller_contact": "+234 806 555 0121", "deposit": None,
+        "seller_name": "Stitch & Thread", "seller_contact": "+234 806 611 8474", "deposit": None,
         "attrs": {"Material": "55% linen, 45% cotton", "Fit": "Relaxed", "Care": "Machine wash cold"},
         "options": [
             {"name": "Size", "choices": [{"label": "S"}, {"label": "M"}, {"label": "L"}, {"label": "XL"}]},
@@ -178,7 +178,7 @@ PRODUCTS = [
         "description": "Dense 240gsm combed cotton with a ribbed collar that won't sag. Pre-shrunk, boxy and made to be "
                        "worn on repeat.",
         "price": 19.00, "compare_at": None, "stock": 120, "badge": None, "featured": False,
-        "seller_name": "Stitch & Thread", "seller_contact": "+234 806 555 0121", "deposit": None,
+        "seller_name": "Stitch & Thread", "seller_contact": "+234 806 611 8474", "deposit": None,
         "attrs": {"Material": "100% combed cotton · 240gsm", "Fit": "Regular", "Care": "Machine wash 30°"},
         "options": [
             {"name": "Size", "choices": [{"label": "S"}, {"label": "M"}, {"label": "L"},
@@ -195,7 +195,7 @@ PRODUCTS = [
         "description": "A breathable engineered-knit upper on a cushioned EVA foam sole with a rubber outsole for grip. "
                        "Light enough for daily commutes, stable enough for weekend runs.",
         "price": 74.00, "compare_at": 89.00, "stock": 32, "badge": "Top rated", "featured": True,
-        "seller_name": "Sole Studio", "seller_contact": "+234 807 555 0188", "deposit": None,
+        "seller_name": "Sole Studio", "seller_contact": "+234 806 611 8474", "deposit": None,
         "attrs": {"Upper": "Engineered knit", "Sole": "EVA foam + rubber outsole", "Drop": "8 mm",
                   "Fit": "True to size"},
         "options": [
@@ -212,7 +212,7 @@ PRODUCTS = [
         "description": "Cut from full-grain leather and hand-stitched by Aba craftsmen, with a leather-lined interior "
                        "and rubber heel for everyday wear. They mould to your foot within a week.",
         "price": 89.00, "compare_at": None, "stock": 18, "badge": "Artisan", "featured": False,
-        "seller_name": "Sole Studio", "seller_contact": "+234 807 555 0188", "deposit": None,
+        "seller_name": "Sole Studio", "seller_contact": "+234 806 611 8474", "deposit": None,
         "attrs": {"Upper": "Full-grain leather", "Sole": "Leather + rubber heel", "Made in": "Aba, Nigeria",
                   "Fit": "True to size"},
         "options": [
@@ -230,7 +230,7 @@ PRODUCTS = [
         "description": "Fully tested, unlocked iPhone 14 Pro with 98% battery health, original-grade display and no "
                        "repairs. Comes with a 3-month seller warranty and 7-day return window.",
         "price": 820.00, "compare_at": 899.00, "stock": 5, "badge": "Certified", "featured": True,
-        "seller_name": "TechHub NG", "seller_contact": "+234 809 555 0130", "deposit": None,
+        "seller_name": "TechHub NG", "seller_contact": "+234 806 611 8474", "deposit": None,
         "attrs": {"Storage": "256 GB", "RAM": "6 GB", "Warranty": "3-month seller warranty",
                   "Condition": "Certified pre-owned — Grade A", "Battery health": "98%", "Network": "Unlocked"},
         "options": [{"name": "Colour", "choices": [
@@ -243,7 +243,7 @@ PRODUCTS = [
         "description": "A featherweight 13-inch ultrabook with a stunning FHD+ display, 16GB LPDDR5 memory and a fast "
                        "512GB NVMe SSD. Professionally refurbished, battery serviced and tested end-to-end.",
         "price": 760.00, "compare_at": None, "stock": 3, "badge": "Low stock", "featured": True,
-        "seller_name": "TechHub NG", "seller_contact": "+234 809 555 0130", "deposit": None,
+        "seller_name": "TechHub NG", "seller_contact": "+234 806 611 8474", "deposit": None,
         "attrs": {"Storage": "512 GB NVMe SSD", "RAM": "16 GB LPDDR5", "Warranty": "6-month seller warranty",
                   "Condition": "Refurbished — Grade A", "Display": "13.4\" FHD+", "Battery": "~8 hrs"},
         "options": [],
@@ -255,7 +255,7 @@ PRODUCTS = [
         "description": "Hybrid active noise cancellation, plush memory-foam cups and 40 hours of playtime on a single "
                        "charge. Pairs with two devices at once over Bluetooth 5.3 or USB-C.",
         "price": 96.00, "compare_at": 119.00, "stock": 22, "badge": "Bestseller", "featured": False,
-        "seller_name": "Volt Electronics", "seller_contact": "+234 811 555 0174", "deposit": None,
+        "seller_name": "Volt Electronics", "seller_contact": "+234 806 611 8474", "deposit": None,
         "attrs": {"Battery": "40 hours", "Warranty": "1-year warranty", "Condition": "Brand new",
                   "Connectivity": "Bluetooth 5.3 · USB-C"},
         "options": [{"name": "Colour", "choices": [
@@ -268,7 +268,7 @@ PRODUCTS = [
         "description": "A bright 1.43-inch AMOLED fitness watch with heart-rate, SpO₂ and sleep tracking, 5 ATM water "
                        "resistance and up to 10 days of battery. Works with Android and iPhone.",
         "price": 58.00, "compare_at": None, "stock": 16, "badge": "New", "featured": False,
-        "seller_name": "Volt Electronics", "seller_contact": "+234 811 555 0174", "deposit": None,
+        "seller_name": "Volt Electronics", "seller_contact": "+234 806 611 8474", "deposit": None,
         "attrs": {"Display": "1.43\" AMOLED", "Warranty": "6-month warranty", "Condition": "Brand new",
                   "Battery": "10 days typical", "Water resistance": "5 ATM"},
         "options": [
@@ -285,7 +285,7 @@ PRODUCTS = [
         "description": "A slim solid-ash stem topped with a hand-sewn linen shade that throws warm, even light. "
                        "Includes a dimmable LED bulb and a weighted base that won't tip.",
         "price": 68.00, "compare_at": None, "stock": 14, "badge": None, "featured": True,
-        "seller_name": "Nordic Home NG", "seller_contact": "+234 812 555 0155", "deposit": None,
+        "seller_name": "Nordic Home NG", "seller_contact": "+234 806 611 8474", "deposit": None,
         "attrs": {"Material": "Ash wood & linen", "Dimensions": "150 cm tall", "Room": "Living room",
                   "Bulb": "E27 · LED included"},
         "options": [{"name": "Colour", "choices": [
@@ -298,7 +298,7 @@ PRODUCTS = [
         "description": "A 16-piece glazed stoneware set for four — dinner plates, side plates, bowls and mugs — "
                        "fired for everyday toughness. Dishwasher and microwave safe.",
         "price": 54.00, "compare_at": 66.00, "stock": 20, "badge": "Bestseller", "featured": False,
-        "seller_name": "Nordic Home NG", "seller_contact": "+234 812 555 0155", "deposit": None,
+        "seller_name": "Nordic Home NG", "seller_contact": "+234 806 611 8474", "deposit": None,
         "attrs": {"Material": "Glazed stoneware", "Dimensions": "16 pieces · service for 4", "Room": "Dining",
                   "Care": "Dishwasher & microwave safe"},
         "options": [{"name": "Colour", "choices": [
@@ -311,7 +311,7 @@ PRODUCTS = [
         "description": "A compact purifier that clears dust, pollen and smoke from rooms up to 35 m². Quiet 24 dB sleep "
                        "mode, app scheduling and a filter-change indicator.",
         "price": 89.00, "compare_at": None, "stock": 9, "badge": None, "featured": False,
-        "seller_name": "Lumen Living", "seller_contact": "+234 813 555 0166", "deposit": None,
+        "seller_name": "Lumen Living", "seller_contact": "+234 806 611 8474", "deposit": None,
         "attrs": {"Coverage": "35 m²", "Filter": "HEPA H13 + activated carbon", "Room": "Bedroom",
                   "Noise": "24 dB sleep mode", "Warranty": "1-year"},
         "options": [],
@@ -323,7 +323,7 @@ PRODUCTS = [
         "description": "A statement reading chair with a handwoven rattan shell on a solid oak frame. Each chair takes "
                        "our Ilorin weavers two days to complete — no two are identical.",
         "price": 145.00, "compare_at": None, "stock": 4, "badge": "Low stock", "featured": True,
-        "seller_name": "Lumen Living", "seller_contact": "+234 813 555 0166", "deposit": None,
+        "seller_name": "Lumen Living", "seller_contact": "+234 806 611 8474", "deposit": None,
         "attrs": {"Material": "Rattan & solid oak", "Dimensions": "74 × 70 × 78 cm", "Room": "Living room",
                   "Assembly": "No assembly needed"},
         "options": [{"name": "Colour", "choices": [
@@ -570,7 +570,7 @@ def seed_all(conn):
             "INSERT INTO orders (tracking_code, user_id, email, customer_name, phone, address, city, state, country, "
             "delivery_method, payment_method, promo_code, subtotal_cents, discount_cents, shipping_cents, tax_cents, "
             "total_cents, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, 0, ?, ?, ?, ?, ?, ?)",
-            (code, user_ids.get(spec.get("user_role")), spec["email"], spec["name"], "+234 800 000 0000",
+            (code, user_ids.get(spec.get("user_role")), spec["email"], spec["name"], "+234 806 611 8474",
              "12 Example Street", "Lagos", "Lagos", "Nigeria", "standard",
              "paystack_test" if tracking_seq % 2 else "stripe_test",
              subtotal, shipping, tax, total, spec["status"], _iso(created), _iso(created)),
